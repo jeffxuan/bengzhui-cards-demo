@@ -467,9 +467,11 @@ func _verify_dragon_breath_feedback(main: FixtureScreen) -> bool:
 			if cells.size() != 14 or not cells.all(func(cell: Vector2i) -> bool: return cell.y == 7 if choice_index == 0 else cell.x == 7):
 				push_error("Dragon Breath must animate only its chosen row or column.")
 				return false
-			await create_timer(0.26).timeout
+			var deadline := Time.get_ticks_msec() + 600
+			while not board.fire_hits.is_empty() and Time.get_ticks_msec() < deadline:
+				await process_frame
 			var expected: Array = [3, 1] if choice_index == 0 else [2]
-			if hits != expected:
+			if not board.fire_hits.is_empty() or hits != expected:
 				push_error("Dragon Breath must show only actual damage in flame travel order. Got %s." % str(hits))
 				return false
 			var reveal := main.card_motion_layer.get_node("PlayedCardReveal")

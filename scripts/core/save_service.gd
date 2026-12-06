@@ -81,9 +81,26 @@ static func rebuild_match(match_state_script: Script, rules: Dictionary, catalog
 		roster.append(String(item))
 	var state: RefCounted = match_state_script.new(rules, catalog, roster, int(replay.get("seed", 114))) as RefCounted
 	for command_value: Variant in commands_value as Array:
-		if not command_value is Dictionary or not bool(state.call("submit_command", command_value as Dictionary)):
+		if not command_value is Dictionary or not bool(state.call("submit_command", _restore_command_integers(command_value))):
 			return {"ok": false, "error": "存档中的命令无法重放，原文件未修改。"}
 	return {"ok": true, "state": state}
+
+
+static func _restore_command_integers(value: Variant) -> Variant:
+	# Godot's JSON decoder reads numbers as floats, while legal commands use integer fields.
+	if value is float and absf(value) <= 9007199254740991.0 and value == floorf(value):
+		return int(value)
+	if value is Array:
+		var items: Array = []
+		for item: Variant in value:
+			items.append(_restore_command_integers(item))
+		return items
+	if value is Dictionary:
+		var fields: Dictionary = {}
+		for key: Variant in value:
+			fields[key] = _restore_command_integers(value[key])
+		return fields
+	return value
 
 
 static func _sanitize_settings(settings: Dictionary) -> Dictionary:

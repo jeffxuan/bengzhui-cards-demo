@@ -1,10 +1,10 @@
 # 崩坠牌局
 
-Godot 4.6.3 的单人公开试玩版 v0.1.0-dev.8。默认模式为 1 名玩家对 3 名 AI：15x15 棋盘只在淘汰发生后崩坠（15→11→7），没有回合上限，只有最后存活者获胜；同一次结算全灭时按既定决胜序列裁定。
+Godot 4.6.3 的单人试玩版。默认模式为 1 名玩家对 3 名 AI。15×15 棋盘只在淘汰后崩坠（15→11→7），没有回合上限。最后存活者获胜，同时全灭时按既定决胜序列裁定。
 
 这是面向外部试玩者的开发版构建：规则和内容已经可以完整开局、结束并保存，但仍会有少量复杂牌面和角色流程标记为 provisional，试玩时请通过调试信息面板记录种子和复现步骤。
 
-最新试玩包在 GitHub Release `v0.1.0-dev.8`：下载 Windows 或 macOS 压缩包，并查看同目录的 SHA-256 校验文件。
+下载 [v0.1.0-dev.9-playtest.2](https://github.com/jeffxuan/bengzhui-cards-demo/releases/tag/v0.1.0-dev.9-playtest.2) 的 Windows 或 macOS 压缩包。同页提供 SHA-256 校验文件。
 
 ## 运行
 
@@ -28,4 +28,4 @@ GODOT_BIN=/Users/jeff.jiang/Desktop/Godot.app/Contents/MacOS/Godot scripts/ci/ve
 
 发布候选版还需运行 10000 局模拟、检查两个平台导出物，并完成 `docs/RELEASE_CHECKLIST.md` 中的真人与真实 Windows 验证。最新本地结果记录在 `docs/VERIFICATION.md`。
 
-当前实现以 `docs/RULES.md` 的 v10 规则合同为准；旧 v2-v9 中途对局不兼容，程序会保留原文件并提示重新开始。Q「雷佑」、K「巨脑/奇策」、Shya「闪佑/碎光」与 Ginger「腰裂/强攻」均使用规则层驱动的多步选择流程，不会回退到旧版技能效果。公开源码采用 MIT，第三方素材仍以 `THIRD_PARTY_NOTICES.md` 中的原许可证为准。
+当前本地实现以 `docs/RULES.md` 的 v20 规则合同为准。加载较早规则版本的中途对局时，程序会保留原文件并提示重新开始。Q「雷佑」、K「巨脑/奇策」、Shya「闪佑/碎光」、Ginger「腰裂/强攻」、Na1「不息」及 Signal「制频」的选择由规则层驱动。公开源码采用 MIT，第三方素材沿用 `THIRD_PARTY_NOTICES.md` 中的原许可证。

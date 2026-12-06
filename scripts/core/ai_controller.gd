@@ -10,16 +10,10 @@ func choose_command(state: RefCounted, actor_id: int) -> Dictionary:
 		return {}
 	var actor: Dictionary = state.call("player", actor_id) as Dictionary
 	# This is a simulation-only decision budget, not a player action limit.
-	# A free move does not consume the one card/skill/buy decision allowed here.
+	# A free move does not consume a card/skill/buy decision here.
 	var turn_commands := int(actor.get("turn_commands", 0))
-	var has_free_move := int(actor.get("moves_remaining", 0)) > 0
-	var alive_count := 0
-	for player_value: Variant in state.get("players") as Array:
-		if bool((player_value as Dictionary).get("alive", false)):
-			alive_count += 1
-	# Duels otherwise accumulate draw/discard commands faster than combat resolves.
 	# This constrains simulation policy only; human players retain unlimited card and skill use.
-	var non_move_limit := 1 if alive_count == 2 else (1 if has_free_move else 2)
+	var non_move_limit := 3 if String(actor.get("character_id", "")) in ["k", "maddy"] else 2
 	var non_move_budget_reached := turn_commands >= non_move_limit
 	if non_move_budget_reached:
 		for command: Dictionary in commands:
@@ -35,7 +29,7 @@ func choose_command(state: RefCounted, actor_id: int) -> Dictionary:
 		var pending_choice: Dictionary = state.get("pending_skill_choice") as Dictionary
 		if String(pending_choice.get("kind", "")) == "q_thunder_guard_offer":
 			for command: Dictionary in commands:
-				if String((command.get("payload", {}) as Dictionary).get("value", "")) == "skip":
+				if String((command.get("payload", {}) as Dictionary).get("value", "")) == "use":
 					return command.duplicate(true)
 		return _choose_skill_choice_command(state, actor_id, commands, pending_choice)
 	var persona: String = String((state.call("player", actor_id) as Dictionary).get("ai_persona", "control"))
@@ -71,6 +65,12 @@ func _score_command(state: RefCounted, actor_id: int, command: Dictionary, perso
 
 
 func _choose_profession_command(state: RefCounted, commands: Array[Dictionary]) -> Dictionary:
+	var actor_id: int = int(commands[0].get("actor_id", -1))
+	var character_id: String = String((state.call("player", actor_id) as Dictionary).get("character_id", ""))
+	if character_id == "maddy":
+		for command: Dictionary in commands:
+			if String((command.get("payload", {}) as Dictionary).get("profession", "")) == "shooter":
+				return command.duplicate(true)
 	var alive_count := 0
 	for player_value: Variant in state.get("players") as Array:
 		if bool((player_value as Dictionary).get("alive", false)):
@@ -100,7 +100,52 @@ func _choose_profession_command(state: RefCounted, commands: Array[Dictionary]) 
 
 func _choose_skill_choice_command(state: RefCounted, actor_id: int, commands: Array[Dictionary], pending_choice: Dictionary) -> Dictionary:
 	var kind := String(pending_choice.get("kind", ""))
-	if kind == "k_strategy_card":
+	if kind == "event_recovery_pair":
+		return _choose_recovery_pair(state, actor_id, commands)
+	if kind == "pilot_destination":
+		var actor: Dictionary = state.call("player", actor_id)
+		var paths: Dictionary = pending_choice["paths"]
+		var best_command: Dictionary = commands.back()
+		var best_score := 0.0
+		for command: Dictionary in commands:
+			var value: String = command["payload"]["value"]
+			if value == "skip":
+				continue
+			var score := _score_move(state, actor_id, {"path": paths[value]}, String(actor.get("ai_persona", "control")))
+			if score > best_score:
+				best_score = score
+				best_command = command
+		return best_command.duplicate(true)
+	if kind == "surge_market_count":
+		var actor: Dictionary = state.call("player", actor_id)
+		var hand_limit := maxi(1, int(actor["health"]) - 2)
+		var hand_count := (actor["hand"] as Array).size()
+		var surplus := clampi(hand_count - maxi(2, hand_limit), 0, 2)
+		return commands[surplus].duplicate(true)
+	if kind == "berserker_wizard_count":
+		var actor: Dictionary = state.call("player", actor_id)
+		var missing_stamina := int(actor["max_stamina"]) - int(actor["stamina"])
+		if int(actor["max_stamina"]) == 0:
+			return commands[0].duplicate(true)
+		var option_index := clampi(missing_stamina - 1, 1, commands.size() - 1)
+		return commands[option_index].duplicate(true)
+	if kind == "q_thunder_guard_category":
+		var category_counts: Dictionary = {}
+		for entry_value: Variant in pending_choice.get("revealed", []) as Array:
+			var entry: Dictionary = entry_value as Dictionary
+			var definition: Dictionary = (state.get("catalog") as RefCounted).call("resolve_card", String(entry.get("card_id", ""))) as Dictionary
+			var category: String = String(definition.get("category", ""))
+			category_counts[category] = int(category_counts.get(category, 0)) + 1
+		var best_command: Dictionary = commands[0]
+		var best_score := -1.0
+		for command: Dictionary in commands:
+			var category: String = String((command.get("payload", {}) as Dictionary).get("value", ""))
+			var score := float(category_counts.get(category, 0)) + (0.2 if category == "attack" else 0.0)
+			if score > best_score:
+				best_score = score
+				best_command = command
+		return best_command.duplicate(true)
+	if kind in ["k_strategy_card", "signal_frequency_copy"] or (kind == "endgame_card" and bool(pending_choice.get("virtual", false))):
 		var actor: Dictionary = state.call("player", actor_id) as Dictionary
 		var persona := String(actor.get("ai_persona", "control"))
 		var best_command: Dictionary = commands[0]
@@ -117,6 +162,34 @@ func _choose_skill_choice_command(state: RefCounted, actor_id: int, commands: Ar
 				best_score = score
 				best_command = command
 		return best_command.duplicate(true)
+	if kind == "signal_frequency_play":
+		var best_command: Dictionary = commands[0]
+		var best_health := 100000
+		for command: Dictionary in commands:
+			var value := String((command["payload"] as Dictionary)["value"])
+			if not value.begins_with("seat:"):
+				continue
+			var target_id := int(value.trim_prefix("seat:"))
+			if target_id < 0 or target_id == actor_id:
+				continue
+			var target: Dictionary = state.call("player", target_id)
+			if int(target["health"]) < best_health:
+				best_health = int(target["health"])
+				best_command = command
+		return best_command.duplicate(true)
+	if kind == "signal_frequency_gift" or kind == "signal_frequency_gift_target":
+		# Give Signal a card when the free attack can finish a nearby rival.
+		var targets: Array = pending_choice.get("options", []) if kind.ends_with("target") else state.call("_signal_gift_targets", actor_id)
+		for target_id: int in targets:
+			var target: Dictionary = state.call("player", target_id)
+			if int(target["health"]) + int(target["armor"]) > 2:
+				continue
+			if kind == "signal_frequency_gift" and commands.size() > 1:
+				return commands[1].duplicate(true)
+			for command: Dictionary in commands:
+				if int((command["payload"] as Dictionary)["value"]) == target_id:
+					return command.duplicate(true)
+		return commands[0].duplicate(true)
 	if kind == "k_strategy_target" or kind == "zc_frenzy_target":
 		var best_target: Dictionary = commands[0]
 		var lowest_health := 100000
@@ -154,6 +227,43 @@ func _choose_skill_choice_command(state: RefCounted, actor_id: int, commands: Ar
 	return commands[0].duplicate(true)
 
 
+func _choose_recovery_pair(state: RefCounted, actor_id: int, commands: Array[Dictionary]) -> Dictionary:
+	var actor: Dictionary = state.call("player", actor_id)
+	var catalog: RefCounted = state.get("catalog")
+	var statuses: Dictionary = actor["statuses"]
+	var missing_health := int(actor["max_health"]) - int(actor["health"])
+	var missing_stamina := int(actor["max_stamina"]) - int(actor["stamina"])
+	var missing_mana := int(actor["max_mana"]) - int(actor["mana"])
+	var best_command := commands[0]
+	var best_score := -1
+	for command: Dictionary in commands:
+		var pair := String(command["payload"]["value"]).split("|")
+		var healing := 0
+		var stamina := 0
+		var mana := 0
+		var score := 0
+		for card_id: String in pair:
+			var definition: Dictionary = catalog.call("resolve_card", card_id)
+			for effect: Dictionary in definition["effects"]:
+				var amount := int(effect.get("amount", 0))
+				match effect["op"]:
+					"heal":
+						healing += amount
+					"resource":
+						if effect["resource"] == "stamina":
+							stamina += amount
+						elif effect["resource"] == "mana":
+							mana += amount
+					"remove_status":
+						if statuses.has(effect["status"]):
+							score += 6
+		score += 4 * mini(missing_health, healing) + 2 * mini(missing_stamina, stamina) + 2 * mini(missing_mana, mana)
+		if score > best_score:
+			best_score = score
+			best_command = command
+	return best_command.duplicate(true)
+
+
 func _lowest_health_enemy(state: RefCounted, actor_id: int) -> int:
 	var result := -1
 	var lowest_health := 100000
@@ -171,9 +281,12 @@ func _choose_discard_command(state: RefCounted, actor_id: int, payload: Dictiona
 	var required_count: int = int(payload.get("required_count", 0))
 	var hand: Array = (state.call("player", actor_id) as Dictionary).get("hand", []) as Array
 	var scored: Array[Dictionary] = []
+	var request: Dictionary = state.get("pending_discard")
 	var catalog: RefCounted = state.get("catalog") as RefCounted
 	for index: int in hand.size():
 		var card_id: String = String(hand[index])
+		if request.has("eligible_card_ids") and not (request["eligible_card_ids"] as Array).has(card_id):
+			continue
 		var definition: Dictionary = catalog.call("resolve_card", card_id) as Dictionary
 		var score: float = float(definition.get("price", 0))
 		if String(definition.get("category", "")) == "equipment":
@@ -265,14 +378,14 @@ func _score_move(state: RefCounted, actor_id: int, payload: Dictionary, persona:
 	var destination: Vector2i = Vector2i(int(destination_value[0]), int(destination_value[1]))
 	var board_size: int = int(state.get("board_size"))
 	var center: Vector2i = Vector2i(board_size / 2, board_size / 2)
-	var center_distance: int = absi(destination.x - center.x) + absi(destination.y - center.y)
+	var center_distance: int = maxi(absi(destination.x - center.x), absi(destination.y - center.y))
 	var score: float = 16.0 - float(center_distance) * 0.5
 	var tile_kind: String = String(state.call("tile_kind", destination))
 	if tile_kind == "event":
 		score += 16.0 if persona != "offense" else 9.0
 	elif tile_kind == "wealth":
 		score += 18.0 if persona == "resource" else 10.0
-	elif tile_kind == "trap":
+	elif tile_kind == "trap" and not bool(state.call("is_mapped_trap", actor_id, destination)):
 		score -= 10.0
 	var current_position: Vector2i = (state.call("player", actor_id) as Dictionary).get("position", Vector2i.ZERO) as Vector2i
 	var current_nearest: int = 99
@@ -284,8 +397,8 @@ func _score_move(state: RefCounted, actor_id: int, payload: Dictionary, persona:
 		if not bool(target.get("alive", false)):
 			continue
 		var target_position: Vector2i = target.get("position", Vector2i.ZERO) as Vector2i
-		current_nearest = mini(current_nearest, absi(current_position.x - target_position.x) + absi(current_position.y - target_position.y))
-		destination_nearest = mini(destination_nearest, absi(destination.x - target_position.x) + absi(destination.y - target_position.y))
+		current_nearest = mini(current_nearest, maxi(absi(current_position.x - target_position.x), absi(current_position.y - target_position.y)))
+		destination_nearest = mini(destination_nearest, maxi(absi(destination.x - target_position.x), absi(destination.y - target_position.y)))
 	var pursuit_weight: float = 8.0 if persona == "offense" else 5.0
 	score += float(current_nearest - destination_nearest) * pursuit_weight
 	var alive_count: int = 0
@@ -306,10 +419,15 @@ func _score_definition(state: RefCounted, actor_id: int, payload: Dictionary, is
 		definition = state.call("_skill_definition", actor_id, String(payload.get("skill_id", ""))) as Dictionary
 	var actor: Dictionary = state.call("player", actor_id) as Dictionary
 	var score: float = 15.0
+	if bool((actor.get("flags", {}) as Dictionary).get("cannot_deal_damage", false)) and String(definition.get("category", "")) == "attack":
+		return -150.0
 	var target_id: int = int(payload.get("target_id", actor_id))
 	if not is_card:
 		var skill_id := String(payload.get("skill_id", ""))
 		var character_id := String(actor.get("character_id", ""))
+		if skill_id == "signal_frequency":
+			var neighbors: Array = state.call("_enemies_in_range", actor_id, 2)
+			return 28.0 if not neighbors.is_empty() and int(actor.get("stamina", 0)) >= 2 else -120.0
 		if character_id == "zc" and skill_id in ["zc_madness", "zc_poison_mist", "zc_frenzy"]:
 			# Frenzy is best used to finish a distant weakened opponent, otherwise it
 			# competes with ordinary attacks instead of replacing them every turn.
@@ -317,11 +435,17 @@ func _score_definition(state: RefCounted, actor_id: int, payload: Dictionary, is
 			var lowest_enemy: Dictionary = state.call("player", lowest_enemy_id) as Dictionary
 			return 62.0 if int(lowest_enemy.get("health", 99)) <= 2 else 36.0
 		if character_id == "k" and skill_id in ["k_brainstorm", "k_strategy"]:
-			# Strategy converts every current hand card into a chosen strange-card resolution.
+			# Strategy spends all mana; keep a playable attack ahead of it.
 			return 48.0 + float((actor.get("hand", []) as Array).size()) * 7.0
+		if character_id == "maddy" and skill_id in ["maddy_prospect", "maddy_explore"]:
+			var missing_health := maxi(0, int(actor.get("max_health", 0)) - int(actor.get("health", 0)))
+			if missing_health >= 2:
+				return 64.0 + float(mini(missing_health, 3)) * 4.0
+			return 52.0 if (actor.get("hand", []) as Array).size() <= 2 else 34.0
 	var alive_count := 0
 	var has_executable_effect := false
 	var has_damage_effect := false
+	var estimated_damage := 0.0
 	for player_value: Variant in state.get("players") as Array:
 		if bool((player_value as Dictionary).get("alive", false)):
 			alive_count += 1
@@ -339,6 +463,7 @@ func _score_definition(state: RefCounted, actor_id: int, payload: Dictionary, is
 			has_damage_effect = true
 			if operation == "damage_missing_health":
 				amount = mini(float(effect.get("maximum", 4)), float(maxi(0, int(actor.get("max_health", 0)) - int(actor.get("health", 0)))))
+			estimated_damage += amount
 			score += 22.0 + amount * (9.0 if persona == "offense" else 7.0)
 			if alive_count == 2:
 				score += 40.0
@@ -376,4 +501,11 @@ func _score_definition(state: RefCounted, actor_id: int, payload: Dictionary, is
 		score += 10.0 if has_executable_effect else -25.0
 	if alive_count == 2 and has_damage_effect:
 		score += 30.0
+	if String(actor.get("character_id", "")) == "ginger" and has_damage_effect and target_id != actor_id and target_id >= 0:
+		var target: Dictionary = state.call("player", target_id) as Dictionary
+		var target_health := int(target.get("health", 0))
+		if target_health > estimated_damage and target_health - estimated_damage < int(actor.get("health", 0)):
+			score -= 35.0
+			if int(actor.get("health", 0)) <= 2:
+				score -= 140.0
 	return score

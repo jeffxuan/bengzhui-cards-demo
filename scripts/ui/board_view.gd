@@ -3,6 +3,8 @@ extends Control
 
 signal cell_selected(position: Vector2i)
 signal player_selected(player_id: int)
+signal preview_cell_changed(position: Vector2i)
+signal selection_cancel_requested
 
 const PLAYER_COLORS: Array[Color] = [Color("d94f76"), Color("36a6c9"), Color("75b86b"), Color("e0a93f")]
 const SPARK_TEXTURE := preload("res://assets/third_party/godot_demo_particles/spark_particle2.png")
@@ -19,7 +21,10 @@ var state: RefCounted
 var move_commands: Dictionary = {}
 var target_ids: Array[int] = []
 var range_cells: Array[Vector2i] = []
+var aim_cells: Dictionary = {}
+var outline_range: bool = false
 var move_path_cells: Array[Vector2i] = []
+var displacement_preview: Array[Dictionary] = []
 var hovered_cell: Vector2i = Vector2i(-1, -1)
 var keyboard_cell: Vector2i = Vector2i(-1, -1)
 var font: Font
@@ -48,7 +53,7 @@ func show_match_event(event: Dictionary) -> void:
 	if state == null:
 		return
 	var event_type: String = String(event.get("type", ""))
-	if event_type != "damage" and event_type != "healed" and event_type != "defeated":
+	if event_type not in ["damage", "healed", "defeated", "action_canceled"]:
 		return
 	var payload: Dictionary = event.get("payload", {}) as Dictionary
 	var player_id: int = int(payload.get("target_id", payload.get("player_id", -1)))
@@ -56,15 +61,19 @@ func show_match_event(event: Dictionary) -> void:
 		return
 	var player_state: Dictionary = state.call("player", player_id) as Dictionary
 	var entry := {
-		"position": player_state.get("position", Vector2i.ZERO),
+		"position": payload.get("position", player_state.get("position", Vector2i.ZERO)),
 		"player_id": player_id,
 		"type": event_type,
 		"amount": int(payload.get("amount", 0)),
+		"armor_blocked": int(payload.get("armor_blocked", 0)),
 		"area": bool(payload.get("area", false)),
+		"weapon_visual": payload.has("weapon_visual"),
+		"collision": payload.get("cause", "") == "collision",
+		"cause": payload.get("cause", ""),
 		"start": Time.get_ticks_msec()
 	}
 	var source_id: int = int(payload.get("source_id", -1))
-	if source_id >= 0 and source_id < (state.get("players") as Array).size() and source_id != player_id:
+	if source_id >= 0 and source_id < (state.get("players") as Array).size() and source_id != player_id and not bool(entry["collision"]) and entry["cause"] not in ["bleed", "poison", "poison_burst"]:
 		entry["source_position"] = (state.call("player", source_id) as Dictionary).get("position", Vector2i.ZERO)
 	feedback.append(entry)
 	if feedback.size() > 16:
@@ -95,8 +104,18 @@ func set_range_preview(cells: Array[Vector2i]) -> void:
 	queue_redraw()
 
 
+func set_aim_cells(cells: Dictionary) -> void:
+	aim_cells = cells
+	queue_redraw()
+
+
 func set_move_path(cells: Array[Vector2i]) -> void:
 	move_path_cells = cells.duplicate()
+	queue_redraw()
+
+
+func set_displacement_preview(movements: Array[Dictionary]) -> void:
+	displacement_preview = movements
 	queue_redraw()
 
 
@@ -106,11 +125,23 @@ func set_keyboard_cell(position: Vector2i) -> void:
 		return
 	var grid_size: int = int(state.get("board_size"))
 	keyboard_cell = Vector2i(clampi(position.x, 0, grid_size - 1), clampi(position.y, 0, grid_size - 1))
+	preview_cell_changed.emit(keyboard_cell)
 	queue_redraw()
 
 
 func focus_selection() -> void:
 	if state == null:
+		return
+	if not aim_cells.is_empty():
+		if not aim_cells.has(keyboard_cell):
+			var actor: Dictionary = state.call("player", 0) as Dictionary
+			var origin: Vector2i = actor.get("position", Vector2i.ZERO) as Vector2i
+			var nearest: Vector2i = aim_cells.keys()[0]
+			for cell: Vector2i in aim_cells:
+				if cell.distance_squared_to(origin) < nearest.distance_squared_to(origin):
+					nearest = cell
+			set_keyboard_cell(nearest)
+		grab_focus()
 		return
 	for player_value: Variant in state.get("players") as Array:
 		var player_state: Dictionary = player_value as Dictionary
@@ -148,11 +179,42 @@ func _draw() -> void:
 				draw_rect(rect.grow(-5.0), Color("b9e3c7"), false, 2.0)
 			if range_cells.has(position):
 				draw_rect(rect.grow(-5.0), Color("e1b94f"), false, 2.0)
+			elif aim_cells.has(position):
+				draw_rect(rect.grow(-7.0), Color("a08555"), false, 1.0)
 			if has_focus() and position == keyboard_cell:
 				draw_rect(rect.grow(-6.0), Color("f3c75f"), false, 2.0)
 			_draw_tile_marker(kind, rect, cell_size)
 	_draw_players(origin, cell_size)
+	_draw_displacement_preview()
 	_draw_feedback(origin, cell_size)
+
+
+func _displacement_point(cell: Vector2i) -> Vector2:
+	var geometry := _board_geometry()
+	return Vector2(geometry["origin"]) + (Vector2(cell) + Vector2(0.5, 0.5)) * float(geometry["cell_size"])
+
+
+func _draw_displacement_preview() -> void:
+	const PATH_COLOR := Color("fff1c4")
+	const IMPACT_COLOR := Color("ff9384")
+	const SHADOW_COLOR := Color("211819")
+	for movement: Dictionary in displacement_preview:
+		var origin := _displacement_point(movement["from"])
+		var endpoint := _displacement_point(movement["to"])
+		if not origin.is_equal_approx(endpoint):
+			var direction := origin.direction_to(endpoint)
+			var start := origin + direction * minf(11.0, origin.distance_to(endpoint) * 0.25)
+			var wing := endpoint - direction * 9.0
+			var arrow := PackedVector2Array([wing + direction.orthogonal() * 5.0, endpoint, wing - direction.orthogonal() * 5.0])
+			draw_line(start, endpoint, SHADOW_COLOR, 6.0, true)
+			draw_polyline(arrow, SHADOW_COLOR, 6.0, true)
+			draw_line(start, endpoint, PATH_COLOR, 2.5, true)
+			draw_polyline(arrow, PATH_COLOR, 2.5, true)
+		if int(movement["collision_damage"]) > 0:
+			var impact := endpoint.lerp(_displacement_point(movement["blocked_cell"]), 0.56)
+			draw_circle(impact, 8.0, SHADOW_COLOR, true, -1.0, true)
+			for diagonal: Vector2 in [Vector2(4, 4), Vector2(4, -4)]:
+				draw_line(impact - diagonal, impact + diagonal, IMPACT_COLOR, 2.5, true)
 
 
 func _draw_tile_marker(kind: String, rect: Rect2, cell_size: float) -> void:
@@ -205,7 +267,9 @@ func _draw_feedback(origin: Vector2, cell_size: float) -> void:
 		var effect_type: String = String(effect.get("type", ""))
 		var amount: int = int(effect.get("amount", 0))
 		var color: Color = Color("e98170") if amount > 0 else Color("b5d0e3")
-		var label: String = "−%d" % amount if amount > 0 else "抵消"
+		var label := _impact_caption(effect)
+		if bool(effect.get("collision", false)):
+			label = "碰撞 −%d" % amount if amount > 0 else "碰撞抵消"
 		if effect_type == "healed":
 			color = Color("88d4a0")
 			label = "+%d" % amount
@@ -243,6 +307,24 @@ func _draw_feedback(origin: Vector2, cell_size: float) -> void:
 		draw_string(font, text_position, label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color(color.r, color.g, color.b, fade))
 
 
+func _impact_caption(effect: Dictionary) -> String:
+	var amount := int(effect["amount"])
+	if effect["type"] == "action_canceled":
+		return "响应抵消"
+	if amount > 0:
+		match effect.get("cause", ""):
+			"bleed":
+				return "流血 −%d" % amount
+			"poison":
+				return "中毒 −%d" % amount
+			"poison_burst":
+				return "中毒爆发 −%d" % amount
+		return "−%d" % amount
+	if int(effect["armor_blocked"]) > 0:
+		return "护甲格挡"
+	return "抵消"
+
+
 func _gui_input(event: InputEvent) -> void:
 	if state == null:
 		return
@@ -266,9 +348,14 @@ func _gui_input(event: InputEvent) -> void:
 			accept_event()
 	elif event is InputEventMouseMotion:
 		hovered_cell = _cell_at((event as InputEventMouseMotion).position)
+		preview_cell_changed.emit(hovered_cell)
 		queue_redraw()
 	elif event is InputEventMouseButton:
 		var mouse_event: InputEventMouseButton = event as InputEventMouseButton
+		if mouse_event.button_index == MOUSE_BUTTON_RIGHT and mouse_event.pressed:
+			selection_cancel_requested.emit()
+			accept_event()
+			return
 		if mouse_event.button_index != MOUSE_BUTTON_LEFT or not mouse_event.pressed:
 			return
 		var cell: Vector2i = _cell_at(mouse_event.position)
@@ -284,6 +371,10 @@ func _notification(what: int) -> void:
 		_ensure_keyboard_cell()
 		queue_redraw()
 	elif what == NOTIFICATION_FOCUS_EXIT:
+		queue_redraw()
+	elif what == NOTIFICATION_MOUSE_EXIT and hovered_cell != Vector2i(-1, -1):
+		hovered_cell = Vector2i(-1, -1)
+		preview_cell_changed.emit(keyboard_cell if has_focus() else hovered_cell)
 		queue_redraw()
 
 
@@ -304,6 +395,9 @@ func _ensure_keyboard_cell() -> void:
 
 func _activate_cell(cell: Vector2i) -> void:
 	if cell.x < 0:
+		return
+	if not aim_cells.is_empty():
+		cell_selected.emit(cell)
 		return
 	for player_value: Variant in state.get("players") as Array:
 		var player_state: Dictionary = player_value as Dictionary

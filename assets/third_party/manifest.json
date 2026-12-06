@@ -57,6 +57,33 @@
       "sha256": "56c8790dae2ca82df95a5ad3a7930a8f8582cf5b6f645ad080bea8bf57cce23d"
     },
     {
+      "name": "Poly Haven Velour Velvet",
+      "author": "colormass (photography), Rico Cilliers (processing)",
+      "source": "https://polyhaven.com/a/velour_velvet",
+      "download": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/velour_velvet/velour_velvet_diff_1k.jpg",
+      "retrieved": "2026-12-03",
+      "license": "CC0-1.0",
+      "license_file": "poly_haven_board/CC0.txt",
+      "usage": "Tablecloth weave",
+      "modifications": "Desaturated to grayscale; burgundy tint and shading applied in Godot.",
+      "sha256": "e6e92d808b3456deb892ff17905f3b44717fcfbcbce9fcf03ad7abcabda799df",
+      "files_sha256": {
+        "velour_velvet_gray.jpg": "82bf0e36bb8ae70824c23d9fd7ef4c35aa8fe5548da403ae23bce98d59efbcaf"
+      }
+    },
+    {
+      "name": "Poly Haven Smoked Walnut Veneer",
+      "author": "Jenelle van Heerden",
+      "source": "https://polyhaven.com/a/smoked_walnut_veneer",
+      "download": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/smoked_walnut_veneer/smoked_walnut_veneer_diff_1k.jpg",
+      "retrieved": "2026-12-03",
+      "license": "CC0-1.0",
+      "license_file": "poly_haven_board/CC0.txt",
+      "usage": "Board frame wood grain",
+      "modifications": "Renamed the diffuse map and tint it at runtime.",
+      "sha256": "711773a3f4eb37a5abf073e150b5f570f49b46a8b6f506781b22d54cdf8793c0"
+    },
+    {
       "name": "KayKit Adventurers",
       "author": "Kay Lousberg",
       "source": "https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0",

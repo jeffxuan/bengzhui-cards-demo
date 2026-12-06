@@ -1,0 +1,335 @@
+{
+  "version": 1,
+  "author": "User-supplied artwork",
+  "received": "2026-11-07",
+  "source_document_sha256": "527b2969ac4e3d010f085ff8d4e5711b846bde0876cb783d4e7ebda209a95d5c",
+  "processing": "White removed; ink recolored for dark backgrounds; fitted without cropping strokes. No generated replacement art.",
+  "unillustrated_neutral_ids": [
+    "rally_new",
+    "endgame_new",
+    "planning_new",
+    "velvet_ring_new"
+  ],
+  "cards": [
+    {
+      "order": 1,
+      "card_id": "slash_new",
+      "name": "斩击",
+      "document_index": 1,
+      "source_file": "10381794031334_.pic.jpg",
+      "source_sha256": "0d8f073ec46b00bf58a953416c48b91e01f42df6049f7ce7f6cdeadecfbeb37d",
+      "texture": "res://assets/card_art/slash_new.png",
+      "sha256": "6333f3f3667e228cff34d4b0a5d77bcf820fb7d09a4f4c692779bdf7820b2543"
+    },
+    {
+      "order": 2,
+      "card_id": "crossfire_new",
+      "name": "交锋",
+      "document_index": 2,
+      "source_file": "10391794031335_.pic.jpg",
+      "source_sha256": "ce8aaa584be4d1159cf8030cb207b0417eea1945fcc7df2bc1b794bac8726bde",
+      "texture": "res://assets/card_art/crossfire_new.png",
+      "sha256": "d53421722fdffb1d4018b53090665c3cc171da0da1ecff1e2f7647143d18731f"
+    },
+    {
+      "order": 3,
+      "card_id": "tusk_new",
+      "name": "TUSK",
+      "document_index": 3,
+      "source_file": "10401794031336_.pic.jpg",
+      "source_sha256": "9a3c0c6d85719b9c8a7f629688a4aca85e8d59be3c13e6cf6857190cfe315212",
+      "texture": "res://assets/card_art/tusk_new.png",
+      "sha256": "e21412866e8ec1894d4dbf88c4d2071f5c6d604d81fd1f113b23767bc7a83c53"
+    },
+    {
+      "order": 4,
+      "card_id": "heavenly_sense_new",
+      "name": "天人感应",
+      "document_index": 4,
+      "source_file": "10411794031337_.pic.jpg",
+      "source_sha256": "d5d00677a9f6e55eb55e76003e126468a781b827eeb2a33cb215fee70683c456",
+      "texture": "res://assets/card_art/heavenly_sense_new.png",
+      "sha256": "9dd8f6dc9962850bb14b1ffed0752cbf756fcf4fd673251c7240f49ac456374f"
+    },
+    {
+      "order": 5,
+      "card_id": "iron_body_new",
+      "name": "钢筋铁骨",
+      "document_index": 5,
+      "source_file": "10421794031338_.pic.jpg",
+      "source_sha256": "c98c3a45a6a246b3dd1ed0049cf2479f3bbcfc5286a9967761b3fb43e353337e",
+      "texture": "res://assets/card_art/iron_body_new.png",
+      "sha256": "b10fcfd9e916280c99a55de4b43937f1c7b2b27e844a498ff01c9584591af6b7"
+    },
+    {
+      "order": 6,
+      "card_id": "shrug_off_new",
+      "name": "耸肩无视",
+      "document_index": 6,
+      "source_file": "10431794031339_.pic.jpg",
+      "source_sha256": "c2032f05f260a5bd9ec3dfd148ecf2e95aee3ff526506455e7ce96b4f5acd8f0",
+      "texture": "res://assets/card_art/shrug_off_new.png",
+      "sha256": "e70f804f9abfab338a935db3c2a344165d45b67fb8d503cd3a74884edc203aab"
+    },
+    {
+      "order": 7,
+      "card_id": "purify_new",
+      "name": "净化",
+      "document_index": 7,
+      "source_file": "10441794031340_.pic.jpg",
+      "source_sha256": "fba1109cc04ea2d72b544260d1228ddf27f71661b203b985ba5543a72268730a",
+      "texture": "res://assets/card_art/purify_new.png",
+      "sha256": "c6181dc90907dbba42db2464ca6218af87d0533d25156cad500dc5ac1e2002f6"
+    },
+    {
+      "order": 8,
+      "card_id": "rapid_healing_new",
+      "name": "快速愈合",
+      "document_index": 8,
+      "source_file": "10451794031340_.pic.jpg",
+      "source_sha256": "cd093849950af9048edc34ec6494899ccd12f366773025ab681e92bd95bb5433",
+      "texture": "res://assets/card_art/rapid_healing_new.png",
+      "sha256": "b906481d234fac4c98ca2c02d8b86d3c8befd6bc1e0e8cd772632939a5965efd"
+    },
+    {
+      "order": 9,
+      "card_id": "antidote_new",
+      "name": "强力解毒",
+      "document_index": 9,
+      "source_file": "10461794031341_.pic.jpg",
+      "source_sha256": "f43a3b44f3e2f249fbc3710149a9d4039fd8f394c71c7ec64b3fd149f4f733bc",
+      "texture": "res://assets/card_art/antidote_new.png",
+      "sha256": "1a7927688f6d241ba7442f66012dc639ec333e5704d5a2db506232410deac79a"
+    },
+    {
+      "order": 10,
+      "card_id": "hearty_meal_new",
+      "name": "强身健体",
+      "document_index": 10,
+      "source_file": "10471794031342_.pic.jpg",
+      "source_sha256": "f95facc18c56fe41789e4b76417e303e729269ea062a9e07bc7e21c8f35e3d56",
+      "texture": "res://assets/card_art/hearty_meal_new.png",
+      "sha256": "e6d9451e03e6732102ed22ccb2d1fc2f8a4d4a67acaf6d80382bd6a7844916b4"
+    },
+    {
+      "order": 11,
+      "card_id": "calm_mind_new",
+      "name": "平心定气",
+      "document_index": 11,
+      "source_file": "10481794031343_.pic.jpg",
+      "source_sha256": "efb51e08f3f978017d9d0fb7e20dc4168e4ed87c4215aaade1b970cf48f61335",
+      "texture": "res://assets/card_art/calm_mind_new.png",
+      "sha256": "a27358eb6de04d47ea011e19f9516727cf7e20c0a45363f9e53392d8867ddd59"
+    },
+    {
+      "order": 12,
+      "card_id": "soul_drain_new",
+      "name": "灵魂抽取",
+      "document_index": 13,
+      "source_file": "10491794031344_.pic.jpg",
+      "source_sha256": "8480c1e65edd7a2ab86a1485321ac86d41f5cfedba374e08201892ea73bb57e4",
+      "texture": "res://assets/card_art/soul_drain_new.png",
+      "sha256": "83dbe226864c7490a574afe95cff1e979cdebdc0f11e8726b0e2246825055503"
+    },
+    {
+      "order": 13,
+      "card_id": "barrier_break_new",
+      "name": "壁垒拆除",
+      "document_index": 14,
+      "source_file": "10501794031345_.pic.jpg",
+      "source_sha256": "72038514d1a897568b19e75489f383043df7bc0189818398e4f17b5bb0c57871",
+      "texture": "res://assets/card_art/barrier_break_new.png",
+      "sha256": "d3ace6a4e683105b6867695b7aeca35b3c30e98fb0b670219f0d888b0ff346aa"
+    },
+    {
+      "order": 14,
+      "card_id": "armor_break_new",
+      "name": "破甲",
+      "document_index": 15,
+      "source_file": "10511794031346_.pic.jpg",
+      "source_sha256": "6d04c9be79cb50aebe2c98cc498d4e6bb8df0405445ba1bd4584c62a83440872",
+      "texture": "res://assets/card_art/armor_break_new.png",
+      "sha256": "29eab89c0ff6084f32763d9266e10f055a31af292ed44a3f6c61f88854bd0044"
+    },
+    {
+      "order": 15,
+      "card_id": "crowbar_new",
+      "name": "撬棍",
+      "document_index": 18,
+      "source_file": "10521794031347_.pic.jpg",
+      "source_sha256": "f5ab60985ddb66904f4cbae5dc80379239d47cd1cef0d66140880bf2c0354bef",
+      "texture": "res://assets/card_art/crowbar_new.png",
+      "sha256": "81ba1316a8f2f11ffe58ae4746259b5e75cb3932a951dd159265f3476ce4df96"
+    },
+    {
+      "order": 16,
+      "card_id": "cleaver_new",
+      "name": "一把菜刀",
+      "document_index": 19,
+      "source_file": "10531794031348_.pic.jpg",
+      "source_sha256": "1764b25b02e55d76efcc0a79fb316ad01ebe4f4be4a8b3c1463d87ace440ce06",
+      "texture": "res://assets/card_art/cleaver_new.png",
+      "sha256": "2c44e2ab0ead3f2e92cad69e29b046d55199b52a1ceb41504a8bded323fc8b7e"
+    },
+    {
+      "order": 17,
+      "card_id": "rapier_new",
+      "name": "刺剑",
+      "document_index": 20,
+      "source_file": "10541794031349_.pic.jpg",
+      "source_sha256": "3aa4a5cc15a1d25a1ce00c07c834e3942bf3b022f8848eead7c8420a2773fe56",
+      "texture": "res://assets/card_art/rapier_new.png",
+      "sha256": "d7dd53ea7ec98a01bc3ebf408913536e93c0c57a7ed08cf4b6908ccb08a55bbb"
+    },
+    {
+      "order": 18,
+      "card_id": "broad_axe_new",
+      "name": "阔斧",
+      "document_index": 21,
+      "source_file": "10551794031349_.pic.jpg",
+      "source_sha256": "a64ab8cb9ebb9ac4587852f1e77429b9bd572bfce3ea8374b6c7fa85be05e708",
+      "texture": "res://assets/card_art/broad_axe_new.png",
+      "sha256": "a7d1d92364c1a9bb1fba1d05efdc6170111d25e27a5149269265c67afdddfc27"
+    },
+    {
+      "order": 19,
+      "card_id": "piercing_lance_new",
+      "name": "贯穿长枪",
+      "document_index": 22,
+      "source_file": "10561794031350_.pic.jpg",
+      "source_sha256": "0c58183dac2f6266cb453aae929296c0b7bc7aa4d216e0159bd3b127bb668d58",
+      "texture": "res://assets/card_art/piercing_lance_new.png",
+      "sha256": "6f8a7daf47c77506f4f8992137a04ce8b1ad8e628e4287ad8520c9394da5b81e"
+    },
+    {
+      "order": 20,
+      "card_id": "thorn_armor_new",
+      "name": "荆棘铠甲",
+      "document_index": 23,
+      "source_file": "10571794031351_.pic.jpg",
+      "source_sha256": "90a480b6a1dd3fa57504488b6dc5692f8323ac0d8ce07112ab1bd2caaf4a2300",
+      "texture": "res://assets/card_art/thorn_armor_new.png",
+      "sha256": "2850e566f84debf39a63e962b20b678e6749328e5f05651522c670d2fee393d1"
+    },
+    {
+      "order": 21,
+      "card_id": "rhythm_armor_new",
+      "name": "律动盔甲",
+      "document_index": 24,
+      "source_file": "10581794031352_.pic.jpg",
+      "source_sha256": "cab25dfd98e438f60769096d9774d711c97756172c50896d12769c29bd6c0ca9",
+      "texture": "res://assets/card_art/rhythm_armor_new.png",
+      "sha256": "4be1b41cb90b337346cc76989c24814768cc3a4180c639e9545c32d1a1b8ac52"
+    },
+    {
+      "order": 22,
+      "card_id": "fear_shield_new",
+      "name": "恐盾",
+      "document_index": 25,
+      "source_file": "10591794031353_.pic.jpg",
+      "source_sha256": "19003dd5969e1d61ac6e170ba5370b0f14e6e754a123b23ec2d83966d2bbdf54",
+      "texture": "res://assets/card_art/fear_shield_new.png",
+      "sha256": "fbfa62dd3e11b04aa0d90f50d547447d8f217627f3e64401ddea4fa68ec5de9a"
+    },
+    {
+      "order": 23,
+      "card_id": "strong_shell_new",
+      "name": "强力壳",
+      "document_index": 26,
+      "source_file": "10601794031354_.pic.jpg",
+      "source_sha256": "7d54c606335fb252581f7a0c5a280eecf5fe9ddef9cd61dbec880abc7c607041",
+      "texture": "res://assets/card_art/strong_shell_new.png",
+      "sha256": "73c02dd099aafc0430ea2615318dbbb44648c5e74575c4c4aebdeac7b9931d83"
+    },
+    {
+      "order": 24,
+      "card_id": "unyielding_heart_new",
+      "name": "不屈之心",
+      "document_index": 28,
+      "source_file": "10611794031355_.pic.jpg",
+      "source_sha256": "cdbc3e581b1952455009fd1d57337b99f87a1f209955ec5401a94e645b2e1e3c",
+      "texture": "res://assets/card_art/unyielding_heart_new.png",
+      "sha256": "3ea8944ce140f50d2f81cc41affe2f7914106b10a448320bfd39dfb15e90f039"
+    },
+    {
+      "order": 25,
+      "card_id": "hermes_wings_new",
+      "name": "赫尔墨斯之翼",
+      "document_index": 29,
+      "source_file": "10631794031356_.pic.jpg",
+      "source_sha256": "7a180fadf52edd789012f6cebc59061cbd4b041f952db0c32e85a6f928cbb5d2",
+      "texture": "res://assets/card_art/hermes_wings_new.png",
+      "sha256": "f5dff4c0abdc4d62bc04bffb0fb88a74f68ed18521d47137d17bbf6ec1935907"
+    },
+    {
+      "order": 26,
+      "card_id": "ritual_dagger_new",
+      "name": "仪式匕首",
+      "document_index": 30,
+      "source_file": "10641794031356_.pic.jpg",
+      "source_sha256": "6a5dd08090b83a277b3a11a783c9cbaf16b04cb0bdb2db252d3d56e45ccad5f6",
+      "texture": "res://assets/card_art/ritual_dagger_new.png",
+      "sha256": "05dd609dd97d3fb6dada1a1f568a0023c9b38a11ba9ab11b0cdc3f4f5589d5fd"
+    },
+    {
+      "order": 27,
+      "card_id": "zero_day_bomb_new",
+      "name": "零日炸弹",
+      "document_index": 31,
+      "source_file": "10651794031357_.pic.jpg",
+      "source_sha256": "460fe35cda7b920915331d6a9a0e175a1bcd868b51cb0b71788a2303c7d88c29",
+      "texture": "res://assets/card_art/zero_day_bomb_new.png",
+      "sha256": "7a6d66d8e461028681bdca45b5ed227c817b8ce153680e0fbad31044ad634342"
+    },
+    {
+      "order": 28,
+      "card_id": "a_plus_new",
+      "name": "A+",
+      "document_index": 32,
+      "source_file": "10661794031358_.pic.jpg",
+      "source_sha256": "26b16e3349563466f80d17fb34f22ab849c552e80a07604e674ad35690a8e385",
+      "texture": "res://assets/card_art/a_plus_new.png",
+      "sha256": "2278030f39f5acceed53d8cc2b4a5488fac0ab9428cdd7f0557b007568d4fc7e"
+    },
+    {
+      "order": 29,
+      "card_id": "sulfur_fire_new",
+      "name": "硫磺火",
+      "document_index": 33,
+      "source_file": "10671794031359_.pic.jpg",
+      "source_sha256": "4786ddd557afcd7ea47440b3b3383b85c55d7ff2b3a787c4e6398f30d1469a8e",
+      "texture": "res://assets/card_art/sulfur_fire_new.png",
+      "sha256": "8a4d42543be63f4bac7ee3bd416a3af4a45e0a5eba2f74cca29dc57b6b9bf6df"
+    },
+    {
+      "order": 30,
+      "card_id": "rock_bottom_new",
+      "name": "谷底石",
+      "document_index": 34,
+      "source_file": "10681794031360_.pic.jpg",
+      "source_sha256": "6b81dd0bb0bc204c58cdb705bddb8d19454ab2d5e41b784eddaa235b18fa722f",
+      "texture": "res://assets/card_art/rock_bottom_new.png",
+      "sha256": "22d23848d42135bfeb810cf649056199c6138d3c6754d6b96bb69ea640c66d69"
+    },
+    {
+      "order": 31,
+      "card_id": "living_wood_new",
+      "name": "活木甲",
+      "document_index": 35,
+      "source_file": "10691794031360_.pic.jpg",
+      "source_sha256": "5736a17411b16cfc344a6a0da0d8fced9daacd8c3d1042573a68aa024b4b92d9",
+      "texture": "res://assets/card_art/living_wood_new.png",
+      "sha256": "69d692848dd72901f9a2aa80113068513806f516b94db1871bd63c5962ba9403"
+    },
+    {
+      "order": 32,
+      "card_id": "lost_path_new",
+      "name": "迷途",
+      "document_index": 36,
+      "source_file": "10701794031361_.pic.jpg",
+      "source_sha256": "1c74879b077bacdfa04cf2a432b8fb4252abab7f8cada2f63e3ec289bf41f80e",
+      "texture": "res://assets/card_art/lost_path_new.png",
+      "sha256": "0702d69c9533611e1eef1c693b01eede98d24c225da11964ece0fc0bd4c8c9be"
+    }
+  ]
+}

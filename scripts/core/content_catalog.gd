@@ -17,7 +17,8 @@ const SUPPORTED_EFFECTS: Array[String] = [
 	"max_resource", "max_health", "damage_missing_health", "trigger_event", "turn_flag", "double_armor",
 	"iron_wall", "next_attack_damage_bonus", "attack_cost_discount", "draw_if_turn_attack_count",
 	"draw_if_below_half_health", "assassinate_damage", "radial_push", "gaze_next_turn",
-	"transform_rightmost", "guard_next_damage"
+	"transform_rightmost", "guard_next_damage", "surge_market", "map_traps", "pilot_move",
+	"choose_recovery_pair", "madmen_cult", "shengyue_heal", "remnants_next_turn", "berserker_wizard"
 ]
 const LAUNCH_STATUS_IDS: Array[String] = ["paralyze", "bleed", "poison", "confusion", "hidden", "scorch"]
 const MODIFIER_IDS: Array[String] = ["free_cast", "echo"]
@@ -361,6 +362,7 @@ func _load_all() -> void:
 	events = _dictionary_array(event_document.get("events", []))
 	var new_event_document: Dictionary = _load_document(NEW_EVENT_PATH)
 	staged_events = _dictionary_array(new_event_document.get("events", []))
+	_promote_revised_events()
 	var new_card_document: Dictionary = _load_document(NEW_CARD_PATH)
 	staged_cards = _dictionary_array(new_card_document.get("cards", []))
 	for staged_card: Dictionary in staged_cards:
@@ -571,10 +573,38 @@ func _validate_characters() -> void:
 					validation_errors.append("Character skill %s must have zero resource cost." % skill_id)
 
 
+func _promote_revised_events() -> void:
+	var replaced: Dictionary = {}
+	for definition: Dictionary in staged_events:
+		if bool(definition.get("provisional", true)):
+			continue
+		var replaces_id := String(definition.get("replaces", ""))
+		var legacy_index := -1
+		for index: int in events.size():
+			if events[index].get("id") == replaces_id:
+				legacy_index = index
+				break
+		if legacy_index < 0 or replaced.has(replaces_id):
+			validation_errors.append("Revised event %s must replace a unique existing event." % String(definition.get("id", "")))
+			continue
+		var event := definition.duplicate(true)
+		var event_id := String(event.get("id", ""))
+		event["title_key"] = "event.%s.title" % event_id
+		event["description_key"] = "event.%s.description" % event_id
+		event["description"] = String(event["source_text"])
+		event["category"] = events[legacy_index]["category"]
+		events[legacy_index] = event
+		replaced[replaces_id] = true
+
+
 func _validate_events() -> void:
 	var category_counts: Dictionary = {"reward": 0, "choice": 0, "pressure": 0}
+	var seen: Dictionary = {}
 	for event_definition: Dictionary in events:
 		var event_id: String = String(event_definition.get("id", "unknown"))
+		if seen.has(event_id):
+			validation_errors.append("Duplicate live event ID %s." % event_id)
+		seen[event_id] = true
 		for key: String in ["title_key", "title", "description_key", "description", "category"]:
 			if not event_definition.has(key):
 				validation_errors.append("Event %s is missing %s." % [event_id, key])
@@ -583,7 +613,8 @@ func _validate_events() -> void:
 			category_counts[category] = int(category_counts[category]) + 1
 		else:
 			validation_errors.append("Event %s has invalid category %s." % [event_id, category])
-		if category == "choice":
+		# A replacement keeps its deck slot. Its current data determines whether it pauses for choices.
+		if event_definition.has("choices") or (category == "choice" and not event_definition.has("replaces")):
 			var choices: Array = event_definition.get("choices", []) as Array
 			var has_fallback: bool = false
 			for choice_value: Variant in choices:
@@ -611,8 +642,10 @@ func _validate_staged_events() -> void:
 		for key: String in ["title", "source_text", "effects", "provisional"]:
 			if not event_definition.has(key):
 				validation_errors.append("Staged event %s is missing %s." % [event_id, key])
-		if not bool(event_definition.get("provisional", false)):
-			validation_errors.append("Staged event %s must be marked provisional until mapped." % event_id)
+		if not bool(event_definition.get("provisional", true)):
+			for effect: Dictionary in event_definition.get("effects", []) as Array:
+				if effect.get("op") == "provisional":
+					validation_errors.append("Live revised event %s cannot contain provisional effects." % event_id)
 		_validate_effects(event_definition.get("effects", []), "staged event %s" % event_id)
 
 
@@ -659,6 +692,8 @@ func _validate_staged_characters() -> void:
 		for key: String in ["name", "professions", "health", "stamina", "mana", "passive", "skills", "provisional"]:
 			if not definition.has(key):
 				validation_errors.append("Staged character %s is missing %s." % [character_id, key])
+		if definition.has("starting_armor") and (int(definition.get("starting_armor", 0)) < 0 or int(definition.get("starting_armor", 0)) > 3):
+			validation_errors.append("Staged character %s has invalid starting armor." % character_id)
 		if not bool(definition.get("provisional", false)):
 			validation_errors.append("Staged character %s must be marked provisional until mapped." % character_id)
 		var skills: Array = definition.get("skills", []) as Array
@@ -702,3 +737,13 @@ func _validate_effects(effect_values: Variant, owner: String) -> void:
 			var modifier_id: String = String(effect.get("modifier", ""))
 			if not MODIFIER_IDS.has(modifier_id):
 				validation_errors.append("%s references unsupported modifier %s." % [owner, modifier_id])
+		elif operation == "choose_recovery_pair":
+			var card_ids: Array = effect.get("card_ids", [])
+			if card_ids.size() != 4:
+				validation_errors.append("%s must offer four recovery cards." % owner)
+			var seen: Dictionary = {}
+			for card_id: String in card_ids:
+				var definition := resolve_card(card_id)
+				if seen.has(card_id) or definition.get("category") != "defense" or definition.get("target") != "self":
+					validation_errors.append("%s has an invalid recovery card %s." % [owner, card_id])
+				seen[card_id] = true

@@ -1,6 +1,7 @@
 extends SceneTree
 
 const SaveServiceScript = preload("res://scripts/core/save_service.gd")
+const LocalizationScript = preload("res://scripts/ui/localization.gd")
 const VIEWPORT_SIZES: Array[Vector2i] = [
 	Vector2i(1280, 720),
 	Vector2i(1920, 1080),
@@ -30,6 +31,9 @@ func _run() -> void:
 		root.add_child(main)
 		await process_frame
 		await process_frame
+		var language := "en" if english_mode else "zh_CN"
+		(main.get("settings") as Dictionary)["language"] = language
+		LocalizationScript.set_language(language)
 		main.call("_set_text_scale", 1.35)
 		main.call("_show_character_select", "对局存档已损坏，无法读取。 副本已保留为 resume_match.json.invalid。")
 		await process_frame
@@ -47,15 +51,35 @@ func _run() -> void:
 		_expect(_is_visible_enabled_button(root.gui_get_focus_owner()), "Character selection must give keyboard focus to a visible enabled button at %s." % str(viewport_size))
 		var start_button: Button = main.get("start_button") as Button
 		_expect(start_button != null, "Start command must exist at %s." % str(viewport_size))
+		var armor_label := "Starting armor 1" if english_mode else "开局护甲 1"
+		main.call("_select_character", "zc")
+		_expect(armor_label in String((main.get("character_detail_label") as Label).text), "Z&C's starting armor must be visible in character selection at %s." % str(viewport_size))
+		main.call("_select_character", "shya")
+		var shya_detail: String = (main.get("character_detail_label") as Label).text
+		_expect(("Shatterlight" if english_mode else "碎光") in shya_detail and "耀眼闪光" not in shya_detail, "Character selection must display Shya's revised skill.")
+		if english_mode:
+			for character_id: String in main.get("CHARACTER_ORDER") as Array:
+				main.call("_select_character", character_id)
+				_check_english_surface(main.get("character_detail_label") as Label)
 		main.call("_select_character", "k")
+		_expect(armor_label in String((main.get("character_detail_label") as Label).text), "K's starting armor must be visible in character selection at %s." % str(viewport_size))
+		var roster: Array[String] = main.call("_match_roster", "k", 4603) as Array[String]
+		_expect(roster[0] == "k" and roster.size() == 4 and roster == main.call("_match_roster", "k", 4603) and roster != main.call("_match_roster", "k", 4604), "The human seat and varied seed-dependent opponents must be reproducible.")
 		(main.get("settings") as Dictionary)["tutorial_seen"] = true
 		start_button.pressed.emit()
 		await process_frame
 		await process_frame
+		var phase: Label = main.get("turn_phase_label") as Label
+		_expect(phase.text == "你的回合 · 准备" and (main.get("end_turn_button") as Button).disabled, "Choosing a class must show turn preparation and block ending the turn.")
 		main.call("_submit_profession_choice", "")
 		await process_frame
 		await process_frame
 		var board: Control = main.get("board_view") as Control
+		var drawer: Control = main.get("detail_drawer") as Control
+		_expect(not drawer.visible, "The detail drawer must start closed.")
+		main.call("_toggle_drawer", "market")
+		_expect(drawer.visible and (main.get("market_box") as Control).is_visible_in_tree(), "The shared market must open on demand.")
+		main.call("_toggle_drawer", "")
 		var hand_band: Control = main.get("hand_band") as Control
 		var hand_box: HBoxContainer = main.get("hand_box") as HBoxContainer
 		var skill_box: VBoxContainer = main.get("skill_box") as VBoxContainer
@@ -65,7 +89,15 @@ func _run() -> void:
 		_expect(board != null and board.focus_mode == Control.FOCUS_ALL, "Board must accept keyboard focus at %s." % str(viewport_size))
 		_expect(hand_band != null and hand_band.size.y >= 140.0, "Hand band must keep its height at %s (actual %s)." % [str(viewport_size), str(hand_band.size if hand_band != null else Vector2.ZERO)])
 		_expect(hand_band != null and hand_band.get_global_rect().end.y <= float(viewport_size.y), "Hand band must remain inside %s (rect %s)." % [str(viewport_size), str(hand_band.get_global_rect() if hand_band != null else Rect2())])
+		_expect(hand_band.is_ancestor_of(main.get("action_hint_label")), "The next action must be visible beside the hand.")
+		var resources: GridContainer = main.get("resources_box") as GridContainer
+		var resource_titles: Array[String] = []
+		for chip: Node in resources.get_children():
+			resource_titles.append((chip.get_child(0) as Label).text)
+		_expect(resource_titles == ["生命", "体力", "法力", "护甲", "金币"], "All five resources need visible text labels.")
 		_expect(end_turn != null and end_turn.is_visible_in_tree(), "End-turn command must remain visible at %s." % str(viewport_size))
+		_expect(phase.text == "你的回合 · 可行动" and not end_turn.disabled, "Finishing class selection must show that the human can act.")
+		_expect(String((main.get("skills_button") as Button).text).begins_with("技能 ") and _has_button_containing(skill_box, "可发动"), "Available skills must be identified on the HUD and in the drawer.")
 		_expect(audio_feedback != null and audio_feedback.get_child_count() == 6, "Audio feedback channels must be ready at %s." % str(viewport_size))
 		_expect(_has_suit_and_rank_button(hand_box), "The opening hand must visibly show a suit symbol and A-10/J/Q/K rank at %s." % str(viewport_size))
 		_expect(_has_hand_card_with_details(hand_box), "Hand cards must show title, category, suit, cost and range at %s." % str(viewport_size))
@@ -81,7 +113,7 @@ func _run() -> void:
 		_test_board_projection(board, main.get("state") as RefCounted, viewport_size)
 		_expect(_has_button_containing(skill_box, "每回合限1次"), "K's once-per-turn skill limit must be visible at %s." % str(viewport_size))
 		_expect(_has_button_containing(skill_box, "本局每职业限1次"), "K's per-profession match limit must be visible at %s." % str(viewport_size))
-		_expect(_is_visible_enabled_button(root.gui_get_focus_owner()), "Match HUD must retain a usable keyboard focus target at %s." % str(viewport_size))
+		_expect(root.gui_get_focus_owner() == board or _is_visible_enabled_button(root.gui_get_focus_owner()), "Match HUD must retain a usable keyboard focus target at %s." % str(viewport_size))
 		_test_board_keyboard(board, main, viewport_size)
 		main.call("_unhandled_key_input", _key_event(KEY_ESCAPE))
 		await process_frame
@@ -116,6 +148,7 @@ func _run() -> void:
 		_expect(board != null and board.size.x >= 360.0 and board.size.y >= 360.0, "Board must remain usable at maximum text scale at %s." % str(viewport_size))
 		_expect(hand_band != null and _inside_viewport(hand_band, viewport_size), "Hand band must remain on-screen at maximum text scale at %s (rect %s)." % [str(viewport_size), str(hand_band.get_global_rect() if hand_band != null else Rect2())])
 		_expect(end_turn != null and end_turn.is_visible_in_tree() and _inside_viewport(end_turn, viewport_size), "End-turn control must remain on-screen at maximum text scale at %s (rect %s)." % [str(viewport_size), str(end_turn.get_global_rect() if end_turn != null else Rect2())])
+		_expect(_inside_viewport(main.get("turn_phase_label") as Label, viewport_size), "Turn phase must remain visible at maximum text scale at %s." % str(viewport_size))
 		main.call("_open_debug_info")
 		await process_frame
 		if english_mode:
@@ -133,16 +166,52 @@ func _run() -> void:
 		tutorial_close.pressed.emit()
 		await process_frame
 		skill_box = main.get("skill_box") as VBoxContainer
+		main.call("_toggle_drawer", "combat")
 		var skill_button: Button = _first_enabled_button(skill_box)
 		_expect(skill_button != null, "At least one starting skill must be usable at %s." % str(viewport_size))
 		if skill_button != null:
 			skill_button.pressed.emit()
 			await process_frame
+		if viewport_size == VIEWPORT_SIZES[0]:
+			_test_turn_handoff(main)
 		SaveServiceScript.save_settings(original_settings)
 		main.queue_free()
 		await process_frame
 	_restore_replay(original_replay_exists, original_replay_contents)
 	_finish()
+
+
+func _test_turn_handoff(main: Control) -> void:
+	var match_state: RefCounted = main.get("state")
+	var human: Dictionary = match_state.call("player", 0)
+	var hand: Array = human["hand"]
+	# Use real end-turn and discard commands; pause the AI to observe the handoff.
+	main.set("ai_running", true)
+	hand.resize(1)
+	hand[0] = "iron_body_new#001"
+	human["health"] = 2
+	hand.append(hand[0])
+	match_state.set("pending_skill_discard", {})
+	match_state.set("pending_skill_choice", {})
+	main.call("_refresh_match_ui")
+	(main.get("end_turn_button") as Button).pressed.emit()
+	var phase: Label = main.get("turn_phase_label") as Label
+	var title: Label = main.get("modal_title") as Label
+	var end_turn: Button = main.get("end_turn_button") as Button
+	_expect(phase.text == "正在结束你的回合" and end_turn.disabled and title.text == "回合结束 · 弃牌", "Over-limit discards must show that the human turn is still ending.")
+	main.call("_toggle_discard_selection", 0)
+	main.call("_confirm_discard")
+	var opponent_name := String((match_state.call("current_player") as Dictionary).get("name", ""))
+	var expected_phase := TranslationServer.translate("%s 的回合") % TranslationServer.translate(opponent_name)
+	_expect(phase.text == expected_phase and end_turn.disabled and int(main.get("turn_owner_id")) != 0, "Confirming the final discard must show the opponent taking the turn.")
+	var active_seat_text := TranslationServer.translate("%s · 行动中") % TranslationServer.translate(opponent_name)
+	var active_seats := 0
+	for seat: Button in (main.get("opponents_box") as HBoxContainer).get_children():
+		if seat.visible and active_seat_text in seat.text:
+			active_seats += 1
+	_expect(active_seats == 1, "Exactly one visible opponent must be marked as taking the turn.")
+	_expect(main.get("turn_cue") == null, "Reduced motion must preserve the handoff text without animating it.")
+	_expect((main.get("skills_button") as Button).text == "技能 0", "The active-skill counter must clear when the turn passes.")
 
 
 func _check_english_surface(node: Node) -> void:
@@ -248,9 +317,8 @@ func _has_suit_and_rank_button(node: Node) -> bool:
 
 func _has_hand_card_with_details(node: Node) -> bool:
 	for child: Node in node.get_children():
-		if child is HandCard and child.get_child_count() == 1:
-			var content: VBoxContainer = child.get_child(0) as VBoxContainer
-			if content != null and content.get_child_count() == 4 and content.get_child(0) is HBoxContainer and content.get_child(3) is HBoxContainer:
+		if child is HandCard:
+			if child.find_child("Identity", true, false) != null and child.find_child("CardTitle", true, false) != null and child.find_child("CardArt", true, false) is TextureRect and child.find_child("CardEffect", true, false) != null and child.find_child("CardRange", true, false) != null:
 				return true
 	return false
 

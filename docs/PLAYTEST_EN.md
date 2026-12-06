@@ -2,7 +2,7 @@
 
 A single-player tactical card arena made with Godot 4.6.3. Choose one of 8 characters and face 3 AI opponents. This is a development playtest; balance and some complex effects are still being refined.
 
-Download the current build from the [v0.1.0-dev.8 release](https://github.com/jeffxuan/bengzhui-cards-demo/releases/tag/v0.1.0-dev.8). Use the [GitHub Discussions feedback hub](https://github.com/jeffxuan/bengzhui-cards-demo/discussions) for rules and experience feedback.
+Download the current Windows or macOS build from the [v0.1.0-dev.9-playtest.2 release](https://github.com/jeffxuan/bengzhui-cards-demo/releases/tag/v0.1.0-dev.9-playtest.2). Use the [GitHub Discussions feedback hub](https://github.com/jeffxuan/bengzhui-cards-demo/discussions) for rules and experience feedback.
 
 ## Language
 

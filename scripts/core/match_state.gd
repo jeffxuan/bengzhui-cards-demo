@@ -51,6 +51,7 @@ var completed_rounds: int = 0
 var collapse_count: int = 0
 var pending_action: Dictionary = {}
 var pending_event: Dictionary = {}
+var queued_event_steps: Array[Dictionary] = []
 var pending_discard: Dictionary = {}
 var pending_skill_discard: Dictionary = {}
 var pending_skill_choice: Dictionary = {}
@@ -77,6 +78,8 @@ var trap_tiles: Array[Vector2i] = []
 var poison_mists: Array[Dictionary] = []
 var collapse_in_progress: bool = false
 var planning_pending: Dictionary = {}
+var na1_endless_queue: Array[Dictionary] = []
+var signal_frequency_next_giver: int = -1
 
 
 func _init(rule_values: Dictionary, content_catalog: RefCounted, roster: Array[String] = ["q", "ginger", "maddy", "signal"], match_seed: int = 114) -> void:
@@ -122,6 +125,7 @@ func targeting_preview(actor_id: int, command_type: String, definition_id: Strin
 		definition = catalog.call("resolve_card", definition_id) as Dictionary
 	else:
 		definition = _skill_definition(actor_id, definition_id)
+	definition = _apply_weapon_targeting(actor_id, definition)
 	var source: Vector2i = players[actor_id].get("position", Vector2i.ZERO) as Vector2i
 	var range_limit: int = _definition_range(actor_id, definition)
 	var cells: Array[Vector2i] = []
@@ -141,6 +145,35 @@ func targeting_preview(actor_id: int, command_type: String, definition_id: Strin
 			if (includes_self or target_id != actor_id) and bool(players[target_id].get("alive", false)) and (includes_self or _distance(actor_id, target_id) <= range_limit) and (not line_attack or target_position.x == source.x or target_position.y == source.y):
 				legal_target_ids.append(target_id)
 	return {"range": range_limit, "cells": cells, "legal_target_ids": legal_target_ids}
+
+
+func _apply_weapon_targeting(actor_id: int, definition: Dictionary) -> Dictionary:
+	if String(definition.get("category", "")) != "attack" or _equipped_logical_id(actor_id, "weapon") != "broad_axe_new":
+		return definition
+	var expanded := definition.duplicate()
+	expanded["target"] = "all_enemies_in_range"
+	expanded["local_range"] = _move_range(actor_id)
+	return expanded
+
+
+func presentation_cost(actor_id: int, definition: Dictionary) -> Dictionary:
+	var cost := _effective_cost(actor_id, definition)
+	if String(definition.get("card_id", definition.get("id", ""))) == "suppress_new":
+		var actor: Dictionary = players[actor_id]
+		cost["stamina"] = maxi(int(cost["stamina"]), int(actor.get("stamina", 0)))
+		cost["mana"] = maxi(int(cost["mana"]), int(actor.get("mana", 0)))
+	return cost
+
+
+func presentation_range(actor_id: int, definition: Dictionary) -> Dictionary:
+	var presented := _apply_weapon_targeting(actor_id, definition)
+	var attack := String(presented.get("category", "")) == "attack"
+	return {
+		"target": String(presented.get("target", "self")),
+		"distance": _definition_range(actor_id, presented),
+		"line": attack and bool(equipped_definition(actor_id, "weapon").get("line_attack", false)),
+		"splash": attack and _equipped_logical_id(actor_id, "weapon") == "mortar_new"
+	}
 
 
 func active_bounds() -> Rect2i:
@@ -201,11 +234,14 @@ func submit_command(command: Dictionary) -> bool:
 			_handle_skill_choice(payload)
 		MatchCommandScript.SWITCH_PROFESSION:
 			_handle_switch_profession(payload)
+	_resolve_queued_event_steps()
 	_settle_eliminations(tiebreak_snapshot)
 	if not finished and pending_action.is_empty() and pending_event.is_empty() and not bool(current_player().get("alive", false)):
 		var followup_snapshot: Array[Dictionary] = _capture_tiebreak_snapshot(_alive_player_ids())
 		_handle_end_turn()
 		_settle_eliminations(followup_snapshot)
+	_resolve_na1_endless_queue()
+	_advance_signal_frequency()
 	return true
 
 
@@ -307,6 +343,8 @@ func _validate_discard_payload(payload: Dictionary) -> String:
 		var index: int = remaining.find(card_id)
 		if index < 0:
 			return "选择的牌不在当前手牌中。"
+		if pending_discard.has("eligible_card_ids") and not (pending_discard["eligible_card_ids"] as Array).has(card_id):
+			return "【狂极术士】只能弃置奇异牌。"
 		remaining.remove_at(index)
 	return ""
 
@@ -367,7 +405,7 @@ func _handle_discard_cards(payload: Dictionary) -> void:
 		var card_id: String = String(card_value)
 		var index: int = hand.find(card_id)
 		if index >= 0:
-			hand.remove_at(index)
+			_take_held_card_at(player_id, "hand", index)
 			discard.append(card_id)
 			_record_discard_origin(player_id, card_id)
 			discarded.append(card_id)
@@ -383,7 +421,15 @@ func _handle_discard_cards(payload: Dictionary) -> void:
 	var continuation: Dictionary = discard_continuation.duplicate(true)
 	discard_continuation.clear()
 	if reason_id == "end_turn":
-		_finish_end_turn(player_id)
+		_after_end_turn_discard(player_id)
+		return
+	if reason_id == "surge_market_new":
+		_change_coins(player_id, discarded.size())
+		_emit("event_resolved", {"player_id": player_id, "event_id": reason_id, "amount": discarded.size(), "message": "【防浪涌交易市场】弃置%d张牌，获得等量金币。" % discarded.size()})
+		return
+	if reason_id == "berserker_wizard":
+		_change_resource(player_id, "stamina", discarded.size())
+		_emit("event_resolved", {"player_id": player_id, "event_id": reason_id, "amount": discarded.size(), "message": "【狂极术士】弃置%d张奇异牌，回复等量体力。" % discarded.size()})
 		return
 	var missing: int = int(continuation.get("discard_amount", 0)) - discarded.size()
 	if bool(continuation.get("damage_shortfall", false)) and missing > 0:
@@ -412,7 +458,7 @@ func _handle_skill_discard(payload: Dictionary) -> void:
 		var card_id := String(card_value)
 		var index := hand.find(card_id)
 		if index >= 0:
-			hand.remove_at(index)
+			_take_held_card_at(player_id, "hand", index)
 			discard.append(card_id)
 			discarded.append(card_id)
 			_record_discard_origin(player_id, card_id)
@@ -440,10 +486,12 @@ func _handle_skill_discard(payload: Dictionary) -> void:
 	_emit("cards_discarded", {"player_id": player_id, "card_ids": discarded, "reason_id": "skill:%s" % skill_id, "message": "%s 为技能【%s】弃置了%d张牌。" % [String(players[player_id].get("name", "")), skill_id, discarded.size()]})
 	_emit("skill_discard_paid", {"player_id": player_id, "skill_id": skill_id, "card_ids": discarded, "message": "%s 已支付技能【%s】的弃牌条件。" % [String(players[player_id].get("name", "")), skill_id]})
 	var skill: Dictionary = _skill_definition(player_id, skill_id)
+	if skill_id == "q_thunderstorm":
+		_emit("thunderstorm_struck", {"source_id": player_id, "target_ids": _enemies_in_range(player_id, _definition_range(player_id, skill))})
 	var action: Dictionary = {"source_id": player_id, "target_id": target_id, "definition": skill.duplicate(true), "category": "skill", "card_id": "", "damage_bonus": 0, "unanswerable": true}
 	_resolve_action(action)
 	if skill_id == "q_thunderstorm" and bool(players[player_id].get("alive", false)):
-		_request_skill_choice(player_id, "q_thunderstorm_rank", skill_id, range(1, 14))
+		_request_skill_choice(player_id, "q_thunderstorm_rank", skill_id, range(1, 14), {"paid_card_ids": discarded})
 
 
 func _request_skill_choice(player_id: int, kind: String, skill_id: String, options: Array, extra: Dictionary = {}) -> void:
@@ -460,6 +508,36 @@ func _handle_skill_choice(payload: Dictionary) -> void:
 	var kind := String(request.get("kind", ""))
 	var value: Variant = payload.get("value")
 	match kind:
+		"berserker_wizard_count":
+			var amount := int(value)
+			if amount > 0:
+				_request_discard(player_id, amount, "berserker_wizard")
+				pending_discard["eligible_card_ids"] = request["eligible_card_ids"]
+			else:
+				_apply_single_effect(player_id, player_id, {"op": "max_resource", "resource": "stamina", "amount": -1}, "event", 0)
+		"event_recovery_pair":
+			var pair := String(value).split("|")
+			queued_event_steps.push_front({"player_id": player_id, "card_id": pair[1]})
+			queued_event_steps.push_front({"player_id": player_id, "card_id": pair[0]})
+		"pilot_destination":
+			if value != "skip":
+				_handle_move({"path": (request["paths"] as Dictionary)[value]}, player_id)
+		"surge_market_count":
+			var amount := int(value)
+			if amount > 0:
+				_request_discard(player_id, amount, "surge_market_new")
+		"signal_frequency_medium":
+			var copied := _signal_frequency_cards(player_id, String(value))
+			_request_skill_choice(player_id, "signal_frequency_copy", "signal_frequency", copied, {"medium_id": String(value)})
+		"signal_frequency_copy":
+			_request_frequency_card_target(player_id, String(value), String(request["medium_id"]))
+		"signal_frequency_play":
+			_resolve_frequency_card(player_id, String(value), request)
+		"signal_frequency_gift":
+			if String(value) != "skip":
+				_request_skill_choice(player_id, "signal_frequency_gift_target", "signal_frequency", _signal_gift_targets(player_id), {"gift_id": String(value)})
+		"signal_frequency_gift_target":
+			_resolve_signal_gift(player_id, int(value), String(request["gift_id"]))
 		"q_thunder_guard_offer":
 			if String(value) == "use":
 				_begin_q_thunder_guard(player_id)
@@ -479,7 +557,7 @@ func _handle_skill_choice(payload: Dictionary) -> void:
 				var definition: Dictionary = catalog.call("resolve_card", card_id) as Dictionary
 				var origin_key := "profession_discard" if String(definition.get("profession", "neutral")) != "neutral" and String(definition.get("category", "")) != "equipment" else "common_discard"
 				_remove_first(players[player_id].get(origin_key, []) as Array, card_id)
-				(players[int(value)].get("hand", []) as Array).append(card_id)
+				_gain_held_card(int(value), card_id)
 				_emit("card_transferred", {"player_id": player_id, "target_id": int(value), "card_id": card_id, "message": "Q 将【%s】交给%s。" % [String(definition.get("name", card_id)), String(players[int(value)].get("name", ""))]})
 		"q_thunder_guard_end_decision":
 			if String(value) == "use":
@@ -494,7 +572,10 @@ func _handle_skill_choice(payload: Dictionary) -> void:
 		"k_brain_recover":
 			_resolve_k_brain_recovery(player_id, String(value), request)
 		"endgame_card":
-			_begin_endgame_target_choice(player_id, String(value), request)
+			if bool(request.get("virtual", false)):
+				_request_frequency_card_target(player_id, String(value))
+			else:
+				_begin_endgame_target_choice(player_id, String(value), request)
 		"endgame_target":
 			_resolve_endgame_copy(player_id, String(request.get("physical_card_id", "")), String(request.get("copied_card_id", "")), int(value), bool(request.get("was_last_card", false)))
 		"last_resort_card":
@@ -599,18 +680,16 @@ func _handle_skill_choice(payload: Dictionary) -> void:
 		"assassination_order_discard":
 			var victim_id := int(request.get("target_id", -1))
 			if victim_id >= 0 and victim_id < players.size():
-				var victim_hand: Array = players[victim_id].get("hand", []) as Array
 				var selected_card := String(value)
-				if _remove_first(victim_hand, selected_card):
+				if _remove_held_card(victim_id, selected_card):
 					(players[victim_id].get("discard", []) as Array).append(selected_card)
 					_record_discard_origin(victim_id, selected_card)
 					_emit("assassination_order_triggered", {"player_id": player_id, "target_id": victim_id, "card_id": selected_card, "message": "【刺杀令】弃置了目标一张手牌。"})
 		"decoy_discard":
 			var attacker_id := int(request.get("attacker_id", -1))
 			if attacker_id >= 0 and attacker_id < players.size():
-				var attacker_hand: Array = players[attacker_id].get("hand", []) as Array
 				var decoy_card := String(value)
-				if _remove_first(attacker_hand, decoy_card):
+				if _remove_held_card(attacker_id, decoy_card):
 					(players[attacker_id].get("discard", []) as Array).append(decoy_card)
 					_record_discard_origin(attacker_id, decoy_card)
 		"wolf_fang_choice":
@@ -621,7 +700,7 @@ func _handle_skill_choice(payload: Dictionary) -> void:
 		"burning_cape_discard":
 			var cape_attacker_id := int(request.get("attacker_id", -1))
 			var cape_card_id := String(value)
-			if cape_attacker_id >= 0 and cape_attacker_id < players.size() and _remove_first(players[player_id].get("hand", []) as Array, cape_card_id):
+			if cape_attacker_id >= 0 and cape_attacker_id < players.size() and _remove_held_card(player_id, cape_card_id):
 				(players[player_id].get("discard", []) as Array).append(cape_card_id)
 				_record_discard_origin(player_id, cape_card_id)
 				var cape_definition: Dictionary = catalog.call("resolve_card", cape_card_id) as Dictionary
@@ -645,7 +724,94 @@ func _available_hand_count(player_id: int) -> int:
 	return (players[player_id].get("hand", []) as Array).size() + (players[player_id].get("purchased_hand", []) as Array).size()
 
 
-func _endgame_copy_options(player_id: int, physical_card_id: String) -> Array[String]:
+func _signal_frequency_cards(player_id: int, medium_id: String) -> Array[String]:
+	var result: Array[String] = []
+	for definition: Dictionary in catalog.get("staged_cards") as Array[Dictionary]:
+		if String(definition.get("category", "")) not in ["attack", "奇异"]:
+			continue
+		var card_id := "%s#001" % String(definition["id"])
+		if not _legal_card_commands(player_id, card_id, medium_id).is_empty():
+			result.append(card_id)
+	return result
+
+
+func _request_frequency_card_target(player_id: int, card_id: String, medium_id: String = "") -> void:
+	var options: Array[String] = []
+	for play: Dictionary in _legal_card_commands(player_id, card_id, medium_id):
+		var card_payload: Dictionary = play["payload"]
+		var position: Array = card_payload.get("position", [])
+		if position.size() == 2:
+			options.append("cell:%d:%d" % [int(position[0]), int(position[1])])
+		else:
+			options.append("seat:%d" % int(card_payload.get("target_id", player_id)))
+	_request_skill_choice(player_id, "signal_frequency_play", "signal_frequency", options, {"medium_id": medium_id, "card_id": card_id})
+
+
+func _resolve_frequency_card(player_id: int, selection: String, request: Dictionary) -> void:
+	var medium_id := String(request["medium_id"])
+	if not medium_id.is_empty():
+		if not _remove_held_card(player_id, medium_id):
+			return
+		(players[player_id]["signal_draw_top"] as Array).append(medium_id)
+		_emit("skill_used", {"player_id": player_id, "skill_id": "signal_frequency", "message": "Signal 发动【制频】，把一张牌放到自己的牌堆顶。"})
+		signal_frequency_next_giver = 0
+	var parts := selection.split(":")
+	var payload := {"card_id": String(request["card_id"])}
+	if parts[0] == "cell":
+		payload["position"] = [int(parts[1]), int(parts[2])]
+	else:
+		payload["target_id"] = int(parts[1])
+	_handle_play_card(payload, true)
+
+
+func _signal_gift_targets(giver_id: int) -> Array[int]:
+	var result: Array[int] = []
+	var definition: Dictionary = catalog.call("resolve_card", "one_dollar_new#001")
+	for command: Dictionary in _target_commands(MatchCommandScript.PLAY_CARD, giver_id, "one_dollar_new#001", definition):
+		var target_id := int((command["payload"] as Dictionary)["target_id"])
+		if target_id != active_player_index:
+			result.append(target_id)
+	return result
+
+
+func _advance_signal_frequency() -> void:
+	if signal_frequency_next_giver < 0:
+		return
+	if finished or String(current_player().get("character_id", "")) != "signal" or not bool(current_player().get("alive", false)):
+		signal_frequency_next_giver = -1
+		return
+	if not pending_action.is_empty() or not pending_event.is_empty() or not pending_discard.is_empty() or not pending_skill_choice.is_empty() or not pending_skill_discard.is_empty() or profession_choice_pending:
+		return
+	while signal_frequency_next_giver < players.size():
+		var giver_id := signal_frequency_next_giver
+		signal_frequency_next_giver += 1
+		if giver_id == active_player_index or not bool(players[giver_id].get("alive", false)):
+			continue
+		var hand: Array = players[giver_id]["hand"]
+		if hand.is_empty() or _signal_gift_targets(giver_id).is_empty():
+			continue
+		var options: Array[String] = ["skip"]
+		for card_id: String in hand:
+			if not options.has(card_id):
+				options.append(card_id)
+		_request_skill_choice(giver_id, "signal_frequency_gift", "signal_frequency", options)
+		return
+	signal_frequency_next_giver = -1
+
+
+func _resolve_signal_gift(giver_id: int, target_id: int, gift_id: String) -> void:
+	if not _remove_held_card(giver_id, gift_id):
+		return
+	_gain_held_card(active_player_index, gift_id)
+	var card_id := "one_dollar_new#001"
+	var definition: Dictionary = catalog.call("resolve_card", card_id)
+	_emit("card_transferred", {"player_id": giver_id, "target_id": active_player_index, "card_id": gift_id, "message": "%s 交给 Signal 一张牌，免费使用【一美元】。" % String(players[giver_id]["name"])})
+	_record_public_card(giver_id, card_id, target_id, "card")
+	_emit("card_played", {"player_id": giver_id, "target_id": target_id, "card_id": card_id, "virtual": true, "message": "%s 使用【一美元】。" % String(players[giver_id]["name"])})
+	_open_response_or_resolve({"source_id": giver_id, "target_id": target_id, "definition": definition, "category": "attack", "card_id": card_id, "virtual": true, "signal_gift": true})
+
+
+func _endgame_copy_options(player_id: int, virtual: bool = false, medium_id: String = "") -> Array[String]:
 	var result: Array[String] = []
 	var free_copy := _available_hand_count(player_id) == 1
 	for definition_value: Variant in catalog.get("staged_cards") as Array:
@@ -657,6 +823,10 @@ func _endgame_copy_options(player_id: int, physical_card_id: String) -> Array[St
 		if instances.is_empty():
 			continue
 		var candidate_id := "%s#001" % logical_id
+		if virtual:
+			if String(definition.get("category", "")) != "equipment" and not _legal_card_commands(player_id, candidate_id, medium_id).is_empty():
+				result.append(candidate_id)
+			continue
 		var candidate: Dictionary = catalog.call("resolve_card", candidate_id) as Dictionary
 		if not free_copy and not _can_pay(player_id, candidate):
 			continue
@@ -739,7 +909,7 @@ func _draw_profession_cards(player_id: int, amount: int) -> void:
 			_shuffle_strings(profession_deck)
 		if profession_deck.is_empty():
 			break
-		(target.get("hand", []) as Array).append(profession_deck.pop_back())
+		_gain_held_card(player_id, String(profession_deck.pop_back()))
 	target["profession_deck"] = profession_deck
 	target["profession_discard"] = profession_discard
 	players[player_id] = target
@@ -767,7 +937,7 @@ func _alive_enemy_ids(player_id: int) -> Array[int]:
 func _resolve_sleeve_arrow(owner_id: int, card_id: String, target_id: int) -> void:
 	if owner_id < 0 or target_id < 0 or owner_id >= players.size() or target_id >= players.size():
 		return
-	if not _remove_first(players[owner_id].get("hand", []) as Array, card_id):
+	if not _remove_held_card(owner_id, card_id, "hand", true):
 		return
 	var definition: Dictionary = catalog.call("resolve_card", card_id) as Dictionary
 	(players[owner_id].get("discard", []) as Array).append(card_id)
@@ -805,7 +975,7 @@ func _resolve_crossfire(source_id: int, target_id: int, source_card_id: String, 
 		var owner_id: int = int(entry.get("player_id", -1))
 		if card_id.is_empty():
 			continue
-		if _remove_first(players[owner_id].get("hand", []) as Array, card_id):
+		if _remove_held_card(owner_id, card_id):
 			(players[owner_id].get("discard", []) as Array).append(card_id)
 			_record_discard_origin(owner_id, card_id)
 	var source_attack: int = _crossfire_attack_value(source_card_id)
@@ -828,7 +998,7 @@ func _resolve_swap(source_id: int, target_id: int, source_card_id: String, encod
 		return
 	var zone: String = String(parts[0])
 	var target_card_id: String = String(parts[1])
-	if not _remove_first(players[source_id].get("hand", []) as Array, source_card_id):
+	if not (players[source_id]["hand"] as Array).has(source_card_id):
 		return
 	var removed_target := false
 	if zone.begins_with("equipment:"):
@@ -838,19 +1008,17 @@ func _resolve_swap(source_id: int, target_id: int, source_card_id: String, encod
 			_remove_first(players[target_id].get("discard", []) as Array, target_card_id)
 			removed_target = true
 	else:
-		var target_zone: Array = players[target_id].get(zone, []) as Array
-		removed_target = _remove_first(target_zone, target_card_id)
-		players[target_id][zone] = target_zone
+		removed_target = _remove_held_card(target_id, target_card_id, zone)
 	if not removed_target:
-		(players[source_id].get("hand", []) as Array).append(source_card_id)
 		return
-	(players[source_id].get("hand", []) as Array).append(target_card_id)
-	(players[target_id].get("hand", []) as Array).append(source_card_id)
+	_remove_held_card(source_id, source_card_id)
+	_gain_held_card(source_id, target_card_id)
+	_gain_held_card(target_id, source_card_id)
 	_emit("swap_resolved", {"player_id": source_id, "target_id": target_id, "source_card_id": source_card_id, "target_card_id": target_card_id, "message": "%s 以【移花接木】交换了双方区域中的牌。" % String(players[source_id].get("name", ""))})
 
 
 func _resolve_strange_face_self(player_id: int, attacker_id: int, card_id: String) -> void:
-	if not _remove_first(players[player_id].get("hand", []) as Array, card_id):
+	if not _remove_held_card(player_id, card_id):
 		return
 	(players[player_id].get("discard", []) as Array).append(card_id)
 	_record_discard_origin(player_id, card_id)
@@ -859,7 +1027,7 @@ func _resolve_strange_face_self(player_id: int, attacker_id: int, card_id: Strin
 
 
 func _resolve_strange_face_attacker(player_id: int, attacker_id: int, card_id: String) -> void:
-	if attacker_id < 0 or attacker_id >= players.size() or not _remove_first(players[attacker_id].get("hand", []) as Array, card_id):
+	if attacker_id < 0 or attacker_id >= players.size() or not _remove_held_card(attacker_id, card_id):
 		return
 	(players[attacker_id].get("discard", []) as Array).append(card_id)
 	_record_discard_origin(attacker_id, card_id)
@@ -869,14 +1037,16 @@ func _resolve_strange_face_attacker(player_id: int, attacker_id: int, card_id: S
 func _resolve_consume(owner_id: int, gainer_id: int, consume_card_id: String, selected_card_id: String) -> void:
 	if owner_id < 0 or gainer_id < 0 or owner_id >= players.size() or gainer_id >= players.size():
 		return
-	if not _remove_first(players[owner_id].get("hand", []) as Array, consume_card_id):
+	if not (players[gainer_id]["hand"] as Array).has(selected_card_id):
 		return
-	if not _remove_first(players[gainer_id].get("hand", []) as Array, selected_card_id):
-		(players[owner_id].get("hand", []) as Array).append(consume_card_id)
+	if not _remove_held_card(owner_id, consume_card_id, "hand", true):
 		return
+	_remove_held_card(gainer_id, selected_card_id)
 	(players[owner_id].get("discard", []) as Array).append(consume_card_id)
 	_record_discard_origin(owner_id, consume_card_id)
-	(players[owner_id].get("hand", []) as Array).append(selected_card_id)
+	_gain_held_card(owner_id, selected_card_id)
+	_record_public_card(owner_id, consume_card_id, gainer_id, "response")
+	_emit("response_played", {"player_id": owner_id, "target_id": gainer_id, "card_id": consume_card_id})
 	_emit("consume_resolved", {"player_id": owner_id, "target_id": gainer_id, "card_id": selected_card_id, "message": "【蚕食】获得了对方刚获得后的1张手牌。"})
 
 
@@ -899,10 +1069,8 @@ func _resolve_endgame_copy(player_id: int, physical_card_id: String, copied_card
 	var definition: Dictionary = catalog.call("resolve_card", copied_card_id) as Dictionary
 	if definition.is_empty():
 		return
-	var active: Dictionary = players[player_id]
-	if not _remove_first(active.get("hand", []) as Array, physical_card_id):
-		_remove_first(active.get("purchased_hand", []) as Array, physical_card_id)
-	players[player_id] = active
+	if not _use_held_card(player_id, physical_card_id):
+		return
 	if not was_last_card:
 		_pay_cost(player_id, definition)
 	definition = definition.duplicate(true)
@@ -932,10 +1100,8 @@ func _barrier_break_options(target_id: int) -> Array[String]:
 
 
 func _begin_barrier_break(player_id: int, physical_card_id: String, target_id: int, definition: Dictionary) -> void:
-	var active: Dictionary = players[player_id]
-	if not _remove_first(active.get("hand", []) as Array, physical_card_id):
-		_remove_first(active.get("purchased_hand", []) as Array, physical_card_id)
-	players[player_id] = active
+	if not _use_held_card(player_id, physical_card_id):
+		return
 	_pay_cost(player_id, definition)
 	(players[player_id].get("discard", []) as Array).append(physical_card_id)
 	_record_discard_origin(player_id, physical_card_id)
@@ -953,10 +1119,8 @@ func _resolve_barrier_break(player_id: int, target_id: int, encoded_selection: S
 	if zone.begins_with("equipment:"):
 		_discard_equipment_slot(target_id, zone.trim_prefix("equipment:"), "barrier_break_new")
 	else:
-		var cards: Array = players[target_id].get(zone, []) as Array
-		if not _remove_first(cards, card_id):
+		if not _remove_held_card(target_id, card_id, zone):
 			return
-		players[target_id][zone] = cards
 		(players[target_id].get("discard", []) as Array).append(card_id)
 		_record_discard_origin(target_id, card_id)
 	_emit("card_zone_discarded", {"player_id": player_id, "target_id": target_id, "card_id": card_id, "zone": zone, "message": "【壁垒拆除】弃置了%s区域内的【%s】。" % [String(players[target_id].get("name", "")), String((catalog.call("resolve_card", card_id) as Dictionary).get("name", card_id))]})
@@ -1138,8 +1302,89 @@ func _resolve_na1_foresight_draw(player_id: int, skipped: int, request: Dictiona
 	_draw_cards(player_id, draw_amount - skipped)
 	if skipped > 0:
 		_change_coins(player_id, skipped)
+	players[player_id]["flags"]["na1_play_phase_started"] = true
 	_emit("skill_choice_resolved", {"player_id": player_id, "skill_id": "na1_foresight", "skipped": skipped, "draw_amount": draw_amount - skipped, "message": "Na1 发动【远识】，少摸%d张并获得%d枚金币。" % [skipped, skipped]})
 	_emit("turn_started", {"player_id": player_id, "message": "%s 开始回合。" % String(players[player_id].get("name", ""))})
+
+
+func _gain_held_card(player_id: int, card_id: String, zone: String = "hand") -> void:
+	var cards: Array = players[player_id][zone] as Array
+	var index := cards.size()
+	cards.append(card_id)
+	_mark_na1_gains(player_id, zone, index, index + 1)
+
+
+func _mark_na1_gains(player_id: int, zone: String, first_index: int, end_index: int) -> void:
+	var owner := players[player_id]
+	if player_id != active_player_index or String(owner.get("character_id", "")) != "na1":
+		return
+	var flags: Dictionary = owner["flags"] as Dictionary
+	if not bool(flags.get("na1_play_phase_started", false)) or bool(flags.get("play_phase_ended", false)) or first_index >= end_index:
+		return
+	# Both decks and transfers can provide the same instance ID. Track each held copy by its position.
+	var marks: Dictionary = owner["na1_endless_marks"] as Dictionary
+	var marked_indices: Array = marks.get(zone, []) as Array
+	for index: int in range(first_index, end_index):
+		marked_indices.append(index)
+	marks[zone] = marked_indices
+
+
+func _remove_held_card(player_id: int, card_id: String, zone: String = "hand", used: bool = false) -> bool:
+	var cards: Array = players[player_id][zone] as Array
+	var index := cards.find(card_id)
+	if index < 0:
+		return false
+	_take_held_card_at(player_id, zone, index, used)
+	return true
+
+
+func _use_held_card(player_id: int, card_id: String) -> bool:
+	return _remove_held_card(player_id, card_id, "hand", true) or _remove_held_card(player_id, card_id, "purchased_hand", true)
+
+
+func _take_held_card_at(player_id: int, zone: String, index: int, used: bool = false) -> String:
+	var owner := players[player_id]
+	var card_id := String((owner[zone] as Array).pop_at(index))
+	if String(owner.get("character_id", "")) != "na1":
+		return card_id
+	var marks: Dictionary = owner["na1_endless_marks"] as Dictionary
+	var marked_indices: Array = marks.get(zone, []) as Array
+	if used and marked_indices.has(index):
+		na1_endless_queue.append({"player_id": player_id, "card_id": card_id, "drawn": false})
+	marked_indices.erase(index)
+	for mark_index: int in marked_indices.size():
+		if int(marked_indices[mark_index]) > index:
+			marked_indices[mark_index] = int(marked_indices[mark_index]) - 1
+	_na1_card_left(player_id, card_id)
+	return card_id
+
+
+func _na1_card_left(player_id: int, card_id: String) -> void:
+	if player_id == active_player_index or String(players[player_id].get("character_id", "")) != "na1" or not bool(players[player_id].get("alive", false)):
+		return
+	_change_coins(player_id, 1)
+	_emit("passive_triggered", {"player_id": player_id, "skill_id": "na1_endless", "card_id": card_id, "coins": 1, "message": "Na1 的【不息】因回合外使用或失去牌而获得1枚金币。"})
+
+
+func _resolve_na1_endless_queue() -> void:
+	if finished:
+		na1_endless_queue.clear()
+		return
+	# A card and its responses finish first. The passive's draw can itself open a response.
+	while not na1_endless_queue.is_empty() and pending_action.is_empty() and pending_event.is_empty() and pending_discard.is_empty() and pending_skill_choice.is_empty() and pending_skill_discard.is_empty() and not profession_choice_pending:
+		var trigger: Dictionary = na1_endless_queue.front()
+		var player_id := int(trigger["player_id"])
+		if not bool(players[player_id].get("alive", false)):
+			na1_endless_queue.pop_front()
+			continue
+		if not bool(trigger["drawn"]):
+			trigger["drawn"] = true
+			_emit("passive_triggered", {"player_id": player_id, "skill_id": "na1_endless", "card_id": String(trigger["card_id"]), "message": "Na1 发动【不息】，摸一张牌后弃置一张牌。"})
+			_draw_cards(player_id, 1)
+			if not pending_skill_choice.is_empty():
+				return
+		na1_endless_queue.pop_front()
+		_request_discard(player_id, 1, "na1_endless")
 
 
 func _resolve_na1_foresight_extra_target(player_id: int, target_id: int, request: Dictionary) -> void:
@@ -1172,7 +1417,7 @@ func _resolve_k_brain_recovery(player_id: int, selection: String, request: Dicti
 	else:
 		var virtual_card_id := String(record.get("card_id", ""))
 		if not virtual_card_id.is_empty():
-			(players[player_id].get("hand", []) as Array).append(virtual_card_id)
+			_gain_held_card(player_id, virtual_card_id)
 			var definition: Dictionary = catalog.call("resolve_card", virtual_card_id) as Dictionary
 			_emit("card_recovered", {"player_id": player_id, "card_id": virtual_card_id, "source_id": "k_brain", "message": "K 通过【巨脑】获得上次【奇策】模拟的【%s】。" % String(definition.get("name", virtual_card_id))})
 	players[player_id]["last_strategy_record"] = {}
@@ -1191,7 +1436,11 @@ func _apply_k_brain_followups(player_id: int) -> void:
 func _resolve_ginger_power(player_id: int, target_id: int) -> void:
 	var definition: Dictionary = catalog.call("resolve_card", "berserker_charge_new#001") as Dictionary
 	var before := int(players[target_id].get("health", 0))
-	_apply_effects(player_id, target_id, definition.get("effects", []) as Array, "attack", 0, 1)
+	var effects: Array = (definition.get("effects", []) as Array).duplicate(true)
+	for effect: Dictionary in effects:
+		if effect["op"] == "damage":
+			effect["visual"] = "ginger_charge"
+	_apply_effects(player_id, target_id, effects, "attack", 0, 1)
 	if before > int(players[target_id].get("health", 0)) and bool(players[player_id].get("alive", false)):
 		_request_skill_choice(player_id, "ginger_power_reward", "ginger_power", ["heal", "draw"])
 
@@ -1219,7 +1468,7 @@ func _resolve_zc_frenzy_category(player_id: int, category: String) -> void:
 			var definition: Dictionary = catalog.call("resolve_card", card_id) as Dictionary
 			if String(definition.get("category", "")) == category:
 				discarded.push_front(card_id)
-				zone.remove_at(index)
+				_take_held_card_at(player_id, zone_name, index)
 		active[zone_name] = zone
 	(active.get("discard", []) as Array).append_array(discarded)
 	players[player_id] = active
@@ -1287,6 +1536,9 @@ func deterministic_snapshot() -> Dictionary:
 		player_states.append({
 			"id": int(player_state["id"]),
 			"health": int(player_state["health"]),
+			"max_stamina": int(player_state["max_stamina"]),
+			"shengyue_debt": int(player_state.get("shengyue_debt", 0)),
+			"remnants_next_turn": bool(player_state.get("remnants_next_turn", false)),
 			"stamina": int(player_state.get("stamina", 0)),
 			"mana": int(player_state.get("mana", 0)),
 			"armor": int(player_state["armor"]),
@@ -1296,6 +1548,8 @@ func deterministic_snapshot() -> Dictionary:
 			"position": _position_payload(player_state["position"] as Vector2i),
 			"hand": (player_state["hand"] as Array).duplicate(),
 			"purchased_hand": (player_state.get("purchased_hand", []) as Array).duplicate(),
+			"na1_endless_marks": (player_state["na1_endless_marks"] as Dictionary).duplicate(true),
+			"signal_draw_top": (player_state["signal_draw_top"] as Array).duplicate(),
 			"deck": (player_state["deck"] as Array).duplicate(),
 			"discard": (player_state["discard"] as Array).duplicate(),
 			"common_deck": (player_state.get("common_deck", []) as Array).duplicate(),
@@ -1308,6 +1562,7 @@ func deterministic_snapshot() -> Dictionary:
 			"equipment_copies": (player_state.get("equipment_copies", {}) as Dictionary).duplicate(true),
 			"equipment_durability": (player_state.get("equipment_durability", {}) as Dictionary).duplicate(true),
 			"flags": (player_state.get("flags", {}) as Dictionary).duplicate(true),
+			"mapped_traps": (player_state.get("mapped_traps", {}) as Dictionary).duplicate(),
 			"transformed_cards": (player_state.get("transformed_cards", {}) as Dictionary).duplicate(true),
 			"skills_used": (player_state.get("skills_used", {}) as Dictionary).duplicate(),
 			"skill_uses": (player_state.get("skill_uses", {}) as Dictionary).duplicate(),
@@ -1317,6 +1572,7 @@ func deterministic_snapshot() -> Dictionary:
 			"active_breakthroughs": (player_state.get("active_breakthroughs", {}) as Dictionary).duplicate(true),
 			"breakthrough_losses": (player_state.get("breakthrough_losses", {}) as Dictionary).duplicate(true),
 			"last_card_id": String(player_state.get("last_card_id", "")),
+			"last_card_virtual": bool(player_state.get("last_card_virtual", false)),
 			"last_action_direction": (player_state.get("last_action_direction", []) as Array).duplicate(),
 			"last_strategy_record": (player_state.get("last_strategy_record", {}) as Dictionary).duplicate(true),
 			"flash": int(player_state.get("flash", 0)),
@@ -1338,6 +1594,10 @@ func deterministic_snapshot() -> Dictionary:
 		"pending_skill_choice": pending_skill_choice.duplicate(true),
 		"pending_action": pending_action.duplicate(true),
 		"pending_event": pending_event.duplicate(true),
+		"event_deck": event_deck.call("snapshot"),
+		"queued_event_steps": queued_event_steps.duplicate(true),
+		"na1_endless_queue": na1_endless_queue.duplicate(true),
+		"signal_frequency_next_giver": signal_frequency_next_giver,
 		"profession_choice_pending": profession_choice_pending,
 		"poison_mists": _poison_mist_snapshot(),
 		"destroyed_tiles": destroyed_tiles.duplicate(true),
@@ -1435,13 +1695,15 @@ func _create_players(roster: Array[String]) -> void:
 			"max_stamina": max_stamina,
 			"mana": 0,
 			"max_mana": max_mana,
-			"armor": 0,
+			"armor": int(staged_definition.get("starting_armor", 0)),
 			"coins": 2 if character_id == "na1" else 0,
 			"moves_remaining": 0,
 			"market_bought": false,
 			"position": position,
 			"hand": [],
 			"purchased_hand": [],
+			"na1_endless_marks": {},
+			"signal_draw_top": [],
 			"deck": [],
 			"discard": [],
 			"common_deck": common_deck,
@@ -1552,6 +1814,12 @@ func _begin_turn() -> void:
 		statuses.erase("paralyze")
 	active["statuses"] = statuses
 	players[active_player_index] = active
+	if active.erase("remnants_next_turn"):
+		active["flags"]["remnants_stamina"] = true
+		active["max_stamina"] = int(active["max_stamina"]) + 1
+		active["stamina"] = int(active["stamina"]) + 1
+		_apply_status(active_player_index, "hidden", 1)
+		_emit("event_resolved", {"player_id": active_player_index, "event_id": "revolutionary_remnants_new", "message": "【革命军残部】进入隐匿，本回合获得1点额外体力和体力上限。"})
 	if String(active.get("character_id", "")) == "signal":
 		var signal_flags: Dictionary = active.get("match_flags", {}) as Dictionary
 		var signal_outside_bounds := not active_bounds().has_point(active.get("position", Vector2i.ZERO) as Vector2i)
@@ -1578,13 +1846,28 @@ func _begin_turn() -> void:
 		if gold_income > 0:
 			_change_coins(active_player_index, gold_income)
 			_emit("passive_triggered", {"player_id": active_player_index, "skill_id": "na1_gold", "coins": gold_income, "message": "Na1 的【金纵】按当前金币获得%d枚金币。" % gold_income})
+	if (active.get("professions", []) as Array).size() == 1:
+		_handle_switch_profession({"profession": ""})
+		return
 	_emit("profession_choice_requested", {"player_id": active_player_index, "message": "%s 选择本回合职业。" % String(active.get("name", ""))})
+
+
+func profession_draw_preview(player_id: int, selected: String) -> int:
+	var player_state := players[player_id]
+	var converted := not selected.is_empty() and selected != String(player_state.get("profession", ""))
+	var draw_amount := 3 if completed_rounds == 0 else draw_per_turn
+	if converted:
+		draw_amount -= 1
+	if int((player_state.get("statuses", {}) as Dictionary).get("confusion", 0)) > 0:
+		draw_amount -= 2
+	return maxi(0, draw_amount)
 
 
 func _handle_switch_profession(payload: Dictionary) -> void:
 	var active: Dictionary = players[active_player_index]
 	var selected: String = String(payload.get("profession", ""))
 	var converted: bool = not selected.is_empty() and selected != String(active.get("profession", ""))
+	var draw_amount := profession_draw_preview(active_player_index, selected)
 	if converted:
 		active["profession"] = selected
 		var next_profession_deck := _build_profession_deck(selected)
@@ -1595,11 +1878,7 @@ func _handle_switch_profession(payload: Dictionary) -> void:
 	players[active_player_index] = active
 	profession_choice_pending = false
 	var statuses: Dictionary = active.get("statuses", {}) as Dictionary
-	var draw_amount: int = 3 if completed_rounds == 0 else draw_per_turn
-	if converted:
-		draw_amount = 2 if completed_rounds == 0 else maxi(0, draw_per_turn - 1)
 	if int(statuses.get("confusion", 0)) > 0:
-		draw_amount = maxi(0, draw_amount - 2)
 		statuses.erase("confusion")
 	active["statuses"] = statuses
 	players[active_player_index] = active
@@ -1656,7 +1935,7 @@ func _begin_q_thunder_guard(player_id: int, from_end_turn: bool = false) -> void
 	for entry: Dictionary in revealed:
 		var revealed_category := String((catalog.call("resolve_card", String(entry.get("card_id", ""))) as Dictionary).get("category", "none"))
 		category_counts[revealed_category] = int(category_counts.get(revealed_category, 0)) + 1
-	_request_skill_choice(player_id, "q_thunder_guard_category", "q_thunder_guard", categories, {"revealed": revealed, "from_end_turn": from_end_turn})
+	_request_skill_choice(player_id, "q_thunder_guard_category", "q_thunder_guard", categories, {"revealed": revealed, "category_counts": category_counts, "from_end_turn": from_end_turn})
 	_emit("cards_revealed", {"player_id": player_id, "skill_id": "q_thunder_guard", "categories": category_counts, "message": "Q 的【雷佑】展示了牌堆顶%d张牌：%s。" % [revealed.size(), "、".join(categories)]})
 
 
@@ -1672,7 +1951,7 @@ func _resolve_q_thunder_guard_category(player_id: int, category: String, request
 		var card_id := String(entry.get("card_id", ""))
 		var definition: Dictionary = catalog.call("resolve_card", card_id) as Dictionary
 		if String(definition.get("category", "")) == category:
-			hand.append(card_id)
+			_gain_held_card(player_id, card_id)
 			if category == "attack":
 				attack_marks[card_id] = true
 			elif category == "奇异":
@@ -1694,7 +1973,8 @@ func _resolve_q_thunder_guard_category(player_id: int, category: String, request
 	players[player_id] = active
 	profession_choice_pending = false
 	_emit("skill_choice_resolved", {"player_id": player_id, "skill_id": "q_thunder_guard", "category": category, "message": "Q 获得展示牌中的全部%s牌，其余牌按原顺序放回。" % category})
-	_emit("turn_started", {"player_id": player_id, "message": "%s 开始回合。" % String(active.get("name", ""))})
+	if bool(request.get("from_end_turn", false)):
+		_finish_end_turn(player_id)
 
 
 func _tick_start_statuses(player_id: int) -> void:
@@ -1702,7 +1982,7 @@ func _tick_start_statuses(player_id: int) -> void:
 	var statuses: Dictionary = target.get("statuses", {}) as Dictionary
 	var status_sources: Dictionary = target.get("status_sources", {}) as Dictionary
 	if int(statuses.get("bleed", 0)) > 0:
-		_deal_damage(player_id, 1, "true", int(status_sources.get("bleed", -1)), false)
+		_deal_damage(player_id, 1, "true", int(status_sources.get("bleed", -1)), false, {"cause": "bleed"})
 		var bleed_stacks: int = int(statuses.get("bleed", 0)) - 1
 		if bleed_stacks > 0:
 			statuses["bleed"] = bleed_stacks
@@ -1710,7 +1990,7 @@ func _tick_start_statuses(player_id: int) -> void:
 			statuses.erase("bleed")
 			status_sources.erase("bleed")
 	if bool(players[player_id].get("alive", false)) and int(statuses.get("poison", 0)) > 0:
-		_deal_damage(player_id, 1, "true", int(status_sources.get("poison", -1)), false)
+		_deal_damage(player_id, 1, "true", int(status_sources.get("poison", -1)), false, {"cause": "poison"})
 	target = players[player_id]
 	target["statuses"] = statuses
 	target["status_sources"] = status_sources
@@ -1738,11 +2018,17 @@ func _poison_mist_snapshot() -> Array[Dictionary]:
 	return result
 
 
-func _legal_move_commands(actor_id: int) -> Array[Dictionary]:
+func _legal_move_commands(actor_id: int, pilot: bool = false) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	var source: Vector2i = players[actor_id].get("position", Vector2i.ZERO) as Vector2i
 	var max_range: int = _move_range(actor_id)
 	var movement_bounds := Rect2i(Vector2i.ZERO, Vector2i(board_size, board_size)) if String(players[actor_id].get("character_id", "")) == "signal" else active_bounds()
+	var can_enter_collapsed := String(players[actor_id].get("character_id", "")) == "signal"
+	if pilot:
+		var flight_area := Rect2i(source - Vector2i(2, 2), Vector2i(5, 5))
+		movement_bounds = movement_bounds.intersection(flight_area)
+		# Every route stays in the square. Allow detours around obstacles inside it.
+		max_range = movement_bounds.get_area() - 1
 	var ignores_obstacles := _equipped_logical_id(actor_id, "accessory") == "flying_shoes_new"
 	var queue_positions: Array[Vector2i] = [source]
 	var queue_paths: Array = [[]]
@@ -1757,6 +2043,8 @@ func _legal_move_commands(actor_id: int) -> Array[Dictionary]:
 			var key: String = _tile_key(next)
 			if visited.has(key) or not movement_bounds.has_point(next) or _blocked_by_guard_unit(actor_id, next) or (not ignores_obstacles and _is_occupied(next, actor_id)):
 				continue
+			if pilot and not can_enter_collapsed and tile_kind(next) == "collapsed":
+				continue
 			visited[key] = true
 			var next_path: Array = path.duplicate()
 			next_path.append(_position_payload(next))
@@ -1767,23 +2055,33 @@ func _legal_move_commands(actor_id: int) -> Array[Dictionary]:
 	return result
 
 
-func _legal_card_commands(actor_id: int) -> Array[Dictionary]:
+func _legal_card_commands(actor_id: int, virtual_card_id: String = "", medium_id: String = "") -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	var active: Dictionary = players[actor_id]
 	var seen: Dictionary = {}
 	var available_cards: Array = (active.get("hand", []) as Array).duplicate()
 	available_cards.append_array(active.get("purchased_hand", []) as Array)
+	var virtual := not virtual_card_id.is_empty()
+	var held_cards_spent := 1 if not virtual or not medium_id.is_empty() else 0
+	if virtual:
+		available_cards = [virtual_card_id]
 	for card_value: Variant in available_cards:
 		var card_id: String = String(card_value)
 		if seen.has(card_id):
 			continue
 		seen[card_id] = true
-		var definition: Dictionary = _card_definition_for_player(actor_id, card_id)
+		var definition: Dictionary = catalog.call("resolve_card", card_id) if virtual else _card_definition_for_player(actor_id, card_id)
 		var category: String = String(definition.get("category", ""))
 		var logical_id := String(catalog.call("logical_card_id", card_id))
+		if virtual:
+			if logical_id == "mana_flow_new":
+				var elemental_cards := _elemental_hand_cards(actor_id)
+				elemental_cards.erase(medium_id)
+				if elemental_cards.is_empty():
+					continue
 		if ["heavenly_sense_new", "shrug_off_new"].has(logical_id) or category == "response" or not _can_pay(actor_id, definition):
 			continue
-		if _available_hand_count(actor_id) - 1 < int(definition.get("required_other_hand_cards", 0)):
+		if _available_hand_count(actor_id) - held_cards_spent < int(definition.get("required_other_hand_cards", 0)):
 			continue
 		if logical_id == "barrier_break_new":
 			for target_id: int in players.size():
@@ -1791,7 +2089,7 @@ func _legal_card_commands(actor_id: int) -> Array[Dictionary]:
 					result.append(MatchCommandScript.make(MatchCommandScript.PLAY_CARD, actor_id, {"card_id": card_id, "target_id": target_id}))
 			continue
 		if ["endgame_new", "endgame_ambitionist_new"].has(logical_id):
-			if not _endgame_copy_options(actor_id, card_id).is_empty():
+			if not _endgame_copy_options(actor_id, virtual, medium_id).is_empty():
 				result.append(MatchCommandScript.make(MatchCommandScript.PLAY_CARD, actor_id, {"card_id": card_id, "target_id": actor_id}))
 			continue
 		if logical_id == "hunt_new":
@@ -1800,7 +2098,10 @@ func _legal_card_commands(actor_id: int) -> Array[Dictionary]:
 					result.append(MatchCommandScript.make(MatchCommandScript.PLAY_CARD, actor_id, {"card_id": card_id, "target_id": target_id}))
 			continue
 		if logical_id == "gold_panning_new":
-			if not _gold_panning_options(actor_id).is_empty():
+			var options := _gold_panning_options(actor_id)
+			if virtual:
+				options.erase(medium_id)
+			if not options.is_empty():
 				result.append(MatchCommandScript.make(MatchCommandScript.PLAY_CARD, actor_id, {"card_id": card_id, "target_id": actor_id}))
 			continue
 		if logical_id == "suppress_new":
@@ -1815,7 +2116,8 @@ func _legal_card_commands(actor_id: int) -> Array[Dictionary]:
 				result.append(MatchCommandScript.make(MatchCommandScript.PLAY_CARD, actor_id, {"card_id": card_id, "target_id": actor_id}))
 			continue
 		if logical_id == "swap_new":
-			if _available_hand_count(actor_id) > 1:
+			var hand_count := (active["hand"] as Array).size() if virtual else _available_hand_count(actor_id)
+			if hand_count > held_cards_spent:
 				for target_id: int in _enemies_in_range(actor_id, _definition_range(actor_id, definition)):
 					if not _barrier_break_options(target_id).is_empty():
 						result.append(MatchCommandScript.make(MatchCommandScript.PLAY_CARD, actor_id, {"card_id": card_id, "target_id": target_id}))
@@ -1851,6 +2153,8 @@ func _legal_skill_commands(actor_id: int) -> Array[Dictionary]:
 			continue
 		var skill_id: String = String(skill.get("id", ""))
 		if skill_id == "k_strategy" and (_available_k_strategy_cards(actor_id).is_empty() or (players[actor_id].get("hand", []) as Array).is_empty()):
+			continue
+		if skill_id == "signal_frequency" and (players[actor_id]["hand"] as Array).is_empty():
 			continue
 		if skill_id == "ginger_power" and _enemies_in_range(actor_id, 1).is_empty():
 			continue
@@ -2121,16 +2425,19 @@ func _handle_activate_equipment(payload: Dictionary) -> void:
 					last_hit_id = target_id
 		if last_hit_id >= 0 and bool(players[last_hit_id].get("alive", false)):
 			var weapon_instance: String = String((players[actor_id].get("equipment", {}) as Dictionary).get("weapon", ""))
+			var replaced_weapon := String(players[last_hit_id]["equipment"]["weapon"])
+			if not replaced_weapon.is_empty():
+				_na1_card_left(last_hit_id, replaced_weapon)
 			players[actor_id]["equipment"]["weapon"] = ""
 			players[last_hit_id]["equipment"]["weapon"] = weapon_instance
 		_consume_equipment_durability(last_hit_id, "weapon", "cleaver_throw")
 		_emit("equipment_activated", {"player_id": actor_id, "card_id": equipment_id, "target_id": last_hit_id, "message": "【一把菜刀】沿直线投掷并转移给最后命中的角色。"})
 
 
-func _handle_move(payload: Dictionary) -> void:
+func _handle_move(payload: Dictionary, pilot_player_id: int = -1) -> void:
 	var path: Array = payload.get("path", []) as Array
-	var actor_id: int = active_player_index
-	var active: Dictionary = current_player()
+	var actor_id: int = active_player_index if pilot_player_id < 0 else pilot_player_id
+	var active: Dictionary = players[actor_id]
 	var previous_position: Vector2i = active.get("position", Vector2i.ZERO) as Vector2i
 	var signal_started_collapsed := String(active.get("character_id", "")) == "signal" and not active_bounds().has_point(active.get("position", Vector2i.ZERO) as Vector2i)
 	for step_value: Variant in path:
@@ -2145,13 +2452,16 @@ func _handle_move(payload: Dictionary) -> void:
 			if _equipped_logical_id(actor_id, "armor") == "trench_coat_new":
 				_draw_cards(actor_id, 1)
 				_emit("trap_triggered", {"player_id": actor_id, "position": _position_payload(step), "immune": true, "message": "%s 的【风衣】免疫陷阱伤害并摸1张牌。" % String(active.get("name", ""))})
+			elif is_mapped_trap(actor_id, step):
+				_emit("trap_triggered", {"player_id": actor_id, "position": _position_payload(step), "immune": true, "message": "%s 通过【图师】标记的陷阱，未受伤害。" % String(active.get("name", ""))})
 			else:
 				_deal_damage(actor_id, 1, "true", -1, false)
 				_emit("trap_triggered", {"player_id": actor_id, "position": _position_payload(step), "message": "%s 穿过陷阱，受到1点伤害。" % String(active.get("name", ""))})
 			if not bool(players[actor_id].get("alive", false)):
 				break
 	active = players[actor_id]
-	active["moves_remaining"] = maxi(0, int(active.get("moves_remaining", 0)) - 1)
+	if pilot_player_id < 0:
+		active["moves_remaining"] = maxi(0, int(active.get("moves_remaining", 0)) - 1)
 	var move_flags: Dictionary = active.get("flags", {}) as Dictionary
 	move_flags["moved_this_turn"] = true
 	active["flags"] = move_flags
@@ -2169,11 +2479,11 @@ func _handle_move(payload: Dictionary) -> void:
 			_emit("passive_triggered", {"player_id": actor_id, "skill_id": "signal_mix", "message": "Signal 首次脱离崩坠区域，获得2枚金币并摸2张牌。"})
 
 
-func _handle_play_card(payload: Dictionary) -> void:
+func _handle_play_card(payload: Dictionary, virtual: bool = false) -> void:
 	var actor_id: int = active_player_index
 	var card_id: String = String(payload.get("card_id", ""))
 	var target_id: int = int(payload.get("target_id", actor_id))
-	var definition: Dictionary = _card_definition_for_player(actor_id, card_id)
+	var definition: Dictionary = catalog.call("resolve_card", card_id) if virtual else _card_definition_for_player(actor_id, card_id)
 	var active: Dictionary = players[actor_id]
 	active["last_strategy_record"] = {}
 	players[actor_id] = active
@@ -2201,9 +2511,19 @@ func _handle_play_card(payload: Dictionary) -> void:
 		definition["cost"] = frenzy_cost
 		_emit("card_cost_changed", {"player_id": actor_id, "target_id": target_id, "card_id": card_id, "stamina": int(frenzy_cost.get("stamina", 0)), "mana": int(frenzy_cost.get("mana", 0)), "message": "【狂袭】目标本轮已受伤，体力消耗减1。"})
 	if ["endgame_new", "endgame_ambitionist_new"].has(logical_id):
-		_request_skill_choice(actor_id, "endgame_card", logical_id, _endgame_copy_options(actor_id, card_id), {"physical_card_id": card_id, "was_last_card": _available_hand_count(actor_id) == 1})
+		_request_skill_choice(actor_id, "endgame_card", logical_id, _endgame_copy_options(actor_id, virtual), {
+			"physical_card_id": card_id if not virtual else "",
+			"was_last_card": not virtual and _available_hand_count(actor_id) == 1,
+			"virtual": virtual
+		})
 		return
 	if logical_id == "barrier_break_new":
+		if virtual:
+			_pay_cost(actor_id, definition)
+			_emit("card_played", {"player_id": actor_id, "target_id": target_id, "card_id": card_id, "virtual": true, "message": "%s 使用【壁垒拆除】。" % String(active["name"])})
+			_record_public_card(actor_id, card_id, target_id, "card")
+			_request_skill_choice(actor_id, "barrier_break_card", "barrier_break_new", _barrier_break_options(target_id), {"target_id": target_id})
+			return
 		_begin_barrier_break(actor_id, card_id, target_id, definition)
 		return
 	if logical_id == "mana_flow_new":
@@ -2211,13 +2531,14 @@ func _handle_play_card(payload: Dictionary) -> void:
 		if elemental_cards.is_empty():
 			_emit("card_resolution_failed", {"player_id": actor_id, "card_id": card_id, "message": "【魔力回流】没有可弃置的元素牌，无法使用。"})
 			return
-		var mana_flow_hand: Array = (active.get("hand", []) as Array).duplicate()
-		if not _remove_first(mana_flow_hand, card_id):
-			_remove_first(active.get("purchased_hand", []) as Array, card_id)
-		active["hand"] = mana_flow_hand
-		(active.get("discard", []) as Array).append(card_id)
-		players[actor_id] = active
-		_record_discard_origin(actor_id, card_id)
+		if not virtual:
+			if not _use_held_card(actor_id, card_id):
+				return
+			(active.get("discard", []) as Array).append(card_id)
+			_record_discard_origin(actor_id, card_id)
+		else:
+			_emit("card_played", {"player_id": actor_id, "card_id": card_id, "virtual": true, "message": "%s 使用【魔力回流】。" % String(active["name"])})
+			_record_public_card(actor_id, card_id, actor_id, "card")
 		_pay_cost(actor_id, definition)
 		pending_skill_discard = {"request_id": "%d:%d:mana_flow" % [command_log.size(), actor_id], "player_id": actor_id, "skill_id": "mana_flow_new", "target_id": actor_id, "selection_mode": "count", "required_rank_sum": 0, "minimum_count": 1, "required_count": 1}
 		_emit("discard_requested", {"player_id": actor_id, "request_id": pending_skill_discard["request_id"], "selection_mode": "count", "required_count": 1, "reason_id": "card:mana_flow_new", "message": "请选择一张元素牌弃置以结算【魔力回流】。"})
@@ -2233,13 +2554,9 @@ func _handle_play_card(payload: Dictionary) -> void:
 	if can_transfer_after:
 		thunder_guard_strange.erase(card_id)
 		active["thunder_guard_strange_cards"] = thunder_guard_strange
-	var hand: Array = (active.get("hand", []) as Array).duplicate()
-	var purchased_hand: Array = (active.get("purchased_hand", []) as Array).duplicate()
-	var was_purchased: bool = purchased_hand.has(card_id)
-	if not _remove_first(hand, card_id):
-		_remove_first(purchased_hand, card_id)
-	active["hand"] = hand
-	active["purchased_hand"] = purchased_hand
+	var was_purchased: bool = not (active["hand"] as Array).has(card_id) and (active["purchased_hand"] as Array).has(card_id)
+	if not virtual and not _use_held_card(actor_id, card_id):
+		return
 	players[actor_id] = active
 	_pay_cost(actor_id, definition)
 	active = players[actor_id]
@@ -2251,11 +2568,13 @@ func _handle_play_card(payload: Dictionary) -> void:
 		_record_public_card(actor_id, card_id, actor_id, "equipment")
 		return
 	active = players[actor_id]
-	(active.get("discard", []) as Array).append(card_id)
-	players[actor_id] = active
-	_record_discard_origin(actor_id, card_id)
+	if not virtual:
+		(active.get("discard", []) as Array).append(card_id)
+		players[actor_id] = active
+		_record_discard_origin(actor_id, card_id)
 	active = players[actor_id]
 	active["last_card_id"] = card_id
+	active["last_card_virtual"] = virtual
 	players[actor_id] = active
 	var damage_bonus: int = 0
 	var unanswerable: bool = false
@@ -2328,6 +2647,7 @@ func _handle_play_card(payload: Dictionary) -> void:
 		"definition": definition.duplicate(true),
 		"category": String(definition.get("category", "")),
 		"card_id": card_id,
+		"virtual": virtual,
 		"damage_bonus": damage_bonus,
 		"unanswerable": unanswerable or bool(definition.get("unanswerable", false)),
 		"na1_purchased": was_purchased and String(players[actor_id].get("character_id", "")) == "na1"
@@ -2344,7 +2664,7 @@ func _handle_play_card(payload: Dictionary) -> void:
 		action["target_health_before"] = int(players[target_id].get("health", 0)) if target_id >= 0 and target_id < players.size() else 0
 	if can_transfer_after:
 		action["q_transfer_card"] = card_id
-	_emit("card_played", {"player_id": actor_id, "target_id": target_id, "card_id": card_id, "message": "%s 使用【%s】。" % [String(active.get("name", "")), String(definition.get("name", card_id))]})
+	_emit("card_played", {"player_id": actor_id, "target_id": target_id, "card_id": card_id, "virtual": virtual, "message": "%s 使用【%s】。" % [String(active.get("name", "")), String(definition.get("name", card_id))]})
 	_record_public_card(actor_id, card_id, target_id, "card")
 	if logical_id == "mad_thought_new":
 		var hand_before_draw: Array = (players[actor_id].get("hand", []) as Array).duplicate()
@@ -2387,11 +2707,9 @@ func _handle_play_card(payload: Dictionary) -> void:
 	if logical_id == "gold_panning_new":
 		_request_skill_choice(actor_id, "gold_panning_card", logical_id, _gold_panning_options(actor_id), {"card_id": card_id})
 		return
-	if logical_id == "thunderstorm_new":
-		_request_skill_choice(actor_id, "card_area_choice", logical_id, ["northwest", "northeast", "southwest", "southeast"], {"card_id": card_id})
-		return
-	if logical_id == "dragon_breath_new":
-		_request_skill_choice(actor_id, "card_area_choice", logical_id, ["row", "column"], {"card_id": card_id})
+	var area_options := card_area_options(card_id)
+	if not area_options.is_empty():
+		_request_skill_choice(actor_id, "card_area_choice", logical_id, area_options, {"card_id": card_id})
 		return
 	if logical_id == "scatter_new":
 		_request_skill_choice(actor_id, "scatter_direction", logical_id, ["left", "right"], {"card_id": card_id})
@@ -2430,7 +2748,7 @@ func _handle_play_card(payload: Dictionary) -> void:
 		var hunt_previous: Vector2i = players[actor_id].get("position", Vector2i.ZERO) as Vector2i
 		players[actor_id]["position"] = hunt_destination
 		players[actor_id]["last_action_direction"] = _position_payload(Vector2i(signi(hunt_destination.x - hunt_previous.x), signi(hunt_destination.y - hunt_previous.y)))
-		_emit("hunt_moved", {"player_id": actor_id, "target_id": target_id, "position": _position_payload(hunt_destination), "message": "%s 移动至目标后方发动【猎杀】。" % String(players[actor_id].get("name", ""))})
+		_emit("hunt_moved", {"player_id": actor_id, "target_id": target_id, "origin": hunt_previous, "position": _position_payload(hunt_destination), "message": "%s 移动至目标后方发动【猎杀】。" % String(players[actor_id].get("name", ""))})
 	_open_response_or_resolve(action)
 
 
@@ -2475,6 +2793,14 @@ func _handle_use_skill(payload: Dictionary) -> void:
 	var skill_uses: Dictionary = players[actor_id].get("skill_uses", {}) as Dictionary
 	skill_uses[skill_id] = int(skill_uses.get(skill_id, 0)) + 1
 	players[actor_id]["skill_uses"] = skill_uses
+	if revised_skill_id == "signal_frequency":
+		var hand: Array = players[actor_id]["hand"]
+		var options: Array[String] = []
+		for card_id: String in hand:
+			if not options.has(card_id):
+				options.append(card_id)
+		_request_skill_choice(actor_id, "signal_frequency_medium", skill_id, options)
+		return
 	var policy := skill_usage_policy(actor_id, skill_id)
 	if int(policy.get("uses_per_profession_per_match", 0)) > 0 and skill_id != "k_strategy":
 		var match_uses: Dictionary = players[actor_id].get("skill_match_uses", {}) as Dictionary
@@ -2606,7 +2932,7 @@ func _handle_response(payload: Dictionary) -> void:
 			var flags: Dictionary = players[responder_id].get("flags", {}) as Dictionary
 			flags["shya_flash_negate_used"] = true
 			players[responder_id]["flags"] = flags
-			_emit("action_canceled", {"source_id": int(action.get("source_id", -1)), "player_id": responder_id, "reason_id": "shya_flash_negate", "message": "Shya 移除2个闪光，无效了这张牌。"})
+			_emit_action_canceled(action, responder_id, "shya_flash_negate", "Shya 移除2个闪光，无效了这张牌。")
 			if bool(action.get("zc_frenzy", false)):
 				_finish_zc_frenzy(action, false)
 			return
@@ -2626,9 +2952,8 @@ func _handle_response(payload: Dictionary) -> void:
 		return
 	var definition: Dictionary = catalog.call("resolve_card", card_id) as Dictionary
 	var responder: Dictionary = players[responder_id]
-	if not _remove_first(responder.get("hand", []) as Array, card_id):
-		_remove_first(responder.get("purchased_hand", []) as Array, card_id)
-	players[responder_id] = responder
+	if not _use_held_card(responder_id, card_id):
+		return
 	_pay_cost(responder_id, definition)
 	responder = players[responder_id]
 	(responder.get("discard", []) as Array).append(card_id)
@@ -2657,7 +2982,7 @@ func _handle_response(payload: Dictionary) -> void:
 
 func _finish_response_resolution(action: Dictionary, canceled: bool, reflected: bool, responder_id: int, card_id: String) -> void:
 	if canceled:
-		_emit("action_canceled", {"source_id": int(action.get("source_id", -1)), "message": "原行动被抵消。"})
+		_emit_action_canceled(action, responder_id, "response", "原行动被抵消。")
 		if bool(action.get("zc_frenzy", false)):
 			_finish_zc_frenzy(action, false)
 		return
@@ -2668,6 +2993,20 @@ func _finish_response_resolution(action: Dictionary, canceled: bool, reflected: 
 		action["damage_bonus"] = 1 if card_id == "counter_charge" else 0
 		action["unanswerable"] = true
 	_resolve_action(action)
+
+
+func _emit_action_canceled(action: Dictionary, responder_id: int, reason_id: String, message: String) -> void:
+	var target_id := int(action.get("target_id", -1))
+	if target_id < 0:
+		target_id = responder_id
+	_emit("action_canceled", {
+		"source_id": int(action.get("source_id", -1)),
+		"player_id": responder_id,
+		"target_id": target_id,
+		"position": players[target_id]["position"],
+		"reason_id": reason_id,
+		"message": message
+	})
 
 
 func _handle_buy(payload: Dictionary) -> void:
@@ -2683,10 +3022,7 @@ func _handle_buy(payload: Dictionary) -> void:
 	if String(definition.get("category", "")) == "equipment":
 		_equip(actor_id, card_id)
 	else:
-		var purchased_hand: Array = (active.get("purchased_hand", []) as Array).duplicate()
-		purchased_hand.append(card_id)
-		active["purchased_hand"] = purchased_hand
-		players[actor_id] = active
+		_gain_held_card(actor_id, card_id, "purchased_hand")
 	_replenish_market()
 	_emit("market_bought", {"player_id": actor_id, "card_id": card_id, "message": "%s 购买【%s】。" % [String(active.get("name", "")), String(definition.get("name", card_id))]})
 
@@ -2704,6 +3040,7 @@ func _handle_event_choice(payload: Dictionary) -> void:
 func _handle_end_turn() -> void:
 	var ending_id: int = active_player_index
 	var active: Dictionary = players[ending_id]
+	(active["flags"] as Dictionary).erase("na1_play_phase_started")
 	# A player can die while an effect (including a discard request) is settling.
 	# Dead players never discard or spend resources; advance immediately.
 	if not bool(active.get("alive", false)):
@@ -2716,7 +3053,12 @@ func _handle_end_turn() -> void:
 	if excess > 0:
 		_request_discard(ending_id, excess, "end_turn")
 		return
-	if bool(active.get("q_thunder_guard_end_available", false)):
+	_after_end_turn_discard(ending_id)
+
+
+func _after_end_turn_discard(ending_id: int) -> void:
+	var active: Dictionary = players[ending_id]
+	if bool(active.get("alive", false)) and bool(active.get("q_thunder_guard_end_available", false)):
 		active["q_thunder_guard_end_available"] = false
 		players[ending_id] = active
 		_request_skill_choice(ending_id, "q_thunder_guard_end_decision", "q_thunder_guard", ["use", "skip"])
@@ -2748,48 +3090,69 @@ func _finish_end_turn(ending_id: int) -> void:
 		status_rounds.erase("hidden")
 	active["statuses"] = statuses
 	active["status_rounds"] = status_rounds
+	if (active["flags"] as Dictionary).erase("remnants_stamina"):
+		active["max_stamina"] = maxi(0, int(active["max_stamina"]) - 1)
 	active["stamina"] = 0
 	active["mana"] = 0
 	active["moves_remaining"] = 0
 	players[ending_id] = active
 	_emit("turn_ended", {"player_id": ending_id, "message": "%s 结束回合。" % String(active.get("name", ""))})
-	var previous_index: int = active_player_index
 	_advance_turn_index()
-	if finished:
-		return
-	if active_player_index <= previous_index:
-		var previous_pressure: int = _duel_pressure_bonus()
-		completed_rounds += 1
-		var current_pressure: int = _duel_pressure_bonus()
-		if current_pressure != previous_pressure:
-			_emit("duel_pressure_changed", {
-				"round": completed_rounds + 1,
-				"single_target_damage_bonus": current_pressure,
-				"message": "决胜阶段：单体牌与技能伤害 +%d。" % current_pressure
-			})
 	_begin_turn()
 
 
-func _resolve_card_area_choice(source_id: int, card_id: String, choice: String) -> void:
-	var definition: Dictionary = catalog.call("resolve_card", card_id) as Dictionary
+func card_area_options(card_id: String) -> Array:
 	var logical_id := String(catalog.call("logical_card_id", card_id))
-	var source_position: Vector2i = players[source_id].get("position", Vector2i.ZERO) as Vector2i
+	match logical_id:
+		"dragon_breath_new":
+			return ["row", "column"]
+		"thunderstorm_new":
+			return ["northwest", "northeast", "southwest", "southeast"]
+	return []
+
+
+func card_area_preview(source_id: int, card_id: String, choice: String) -> Dictionary:
+	var cells: Array[Vector2i] = []
 	var targets: Array[int] = []
+	if not card_area_options(card_id).has(choice):
+		return {"cells": cells, "target_ids": targets}
+	var source_position: Vector2i = players[source_id].get("position", Vector2i.ZERO) as Vector2i
+	var footprint: Rect2i
+	match choice:
+		"row":
+			footprint = Rect2i(0, source_position.y, board_size, 1)
+		"column":
+			footprint = Rect2i(source_position.x, 0, 1, board_size)
+		_:
+			var offset := Vector2i(-2 if choice in ["northwest", "southwest"] else 1, -2 if choice in ["northwest", "northeast"] else 1)
+			footprint = Rect2i(source_position + offset, Vector2i(2, 2))
+	var on_board := footprint.intersection(Rect2i(Vector2i.ZERO, Vector2i.ONE * board_size))
+	for y: int in range(on_board.position.y, on_board.end.y):
+		for x: int in range(on_board.position.x, on_board.end.x):
+			var cell := Vector2i(x, y)
+			if cell != source_position:
+				cells.append(cell)
 	for target_id: int in players.size():
 		if target_id == source_id or not bool(players[target_id].get("alive", false)):
 			continue
 		var target_position: Vector2i = players[target_id].get("position", Vector2i.ZERO) as Vector2i
-		if logical_id == "dragon_breath_new" and ((choice == "row" and target_position.y == source_position.y) or (choice == "column" and target_position.x == source_position.x)):
+		if footprint.has_point(target_position):
 			targets.append(target_id)
-		elif logical_id == "thunderstorm_new":
-			var horizontal := -1 if choice in ["northwest", "southwest"] else 1
-			var vertical := -1 if choice in ["northwest", "northeast"] else 1
-			var delta := target_position - source_position
-			if delta.x * horizontal >= 1 and delta.x * horizontal <= 2 and delta.y * vertical >= 1 and delta.y * vertical <= 2:
-				targets.append(target_id)
+	return {"cells": cells, "target_ids": targets}
+
+
+func _resolve_card_area_choice(source_id: int, card_id: String, choice: String) -> void:
+	var definition: Dictionary = catalog.call("resolve_card", card_id) as Dictionary
+	var area := card_area_preview(source_id, card_id, choice)
+	var targets: Array[int] = area["target_ids"]
+	var dragon_breath := String(catalog.call("logical_card_id", card_id)) == "dragon_breath_new"
+	if dragon_breath:
+		_emit("dragon_breath_released", {"source_id": source_id, "origin": players[source_id]["position"], "cells": area["cells"]})
 	var damage_bonus := _consume_damage_bonuses(source_id, definition.get("effects", []) as Array, "attack")
 	for target_id: int in targets:
 		var damage_context := {"single_target": false, "area": true, "pressure_bonus": 0}
+		if dragon_breath:
+			damage_context["cause"] = "dragon_breath"
 		for effect_value: Variant in definition.get("effects", []) as Array:
 			_apply_single_effect(source_id, target_id, effect_value as Dictionary, "attack", damage_bonus, damage_context)
 	_emit("area_card_resolved", {"player_id": source_id, "card_id": card_id, "choice": choice, "target_ids": targets.duplicate(), "message": "%s 结算【%s】，命中%d名角色。" % [String(players[source_id].get("name", "")), String(definition.get("name", card_id)), targets.size()]})
@@ -2799,13 +3162,26 @@ func _resolve_scatter(source_id: int, card_id: String, direction_id: String) -> 
 	var definition: Dictionary = catalog.call("resolve_card", card_id) as Dictionary
 	var source_position: Vector2i = players[source_id].get("position", Vector2i.ZERO) as Vector2i
 	var direction := -1 if direction_id == "left" else 1
+	var lane := Rect2i(source_position + Vector2i(-5 if direction < 0 else 1, 0), Vector2i(5, 1))
+	lane = lane.intersection(Rect2i(Vector2i.ZERO, Vector2i.ONE * board_size))
+	_emit("gun_area_released", {"style": "scatter", "source_id": source_id, "origin": source_position, "center": source_position, "footprint": lane})
 	for target_id: int in players.size():
 		if target_id == source_id or not bool(players[target_id].get("alive", false)):
 			continue
 		var target_position: Vector2i = players[target_id].get("position", Vector2i.ZERO) as Vector2i
 		var horizontal_delta := (target_position.x - source_position.x) * direction
 		if target_position.y == source_position.y and horizontal_delta >= 1 and horizontal_delta <= 5:
-			_apply_effects(source_id, target_id, definition.get("effects", []) as Array, "attack", 0, 5, 0, true)
+			_apply_effects(source_id, target_id, definition.get("effects", []) as Array, "attack", 0, 5, 0, true, "scatter")
+
+
+func suppress_footprint(center: Vector2i) -> Rect2i:
+	return Rect2i(center - Vector2i.ONE, Vector2i(3, 3))
+
+
+func suppress_base_damage_preview(actor_id: int, card_id: String) -> int:
+	var actor: Dictionary = players[actor_id]
+	var cost := _effective_cost(actor_id, _card_definition_for_player(actor_id, card_id))
+	return maxi(0, int(actor["stamina"]) - int(cost["stamina"])) + maxi(0, int(actor["mana"]) - int(cost["mana"]))
 
 
 func _resolve_suppress(source_id: int, card_id: String, center: Vector2i) -> void:
@@ -2817,14 +3193,17 @@ func _resolve_suppress(source_id: int, card_id: String, center: Vector2i) -> voi
 	source["stamina"] = 0
 	source["mana"] = 0
 	players[source_id] = source
+	var footprint := suppress_footprint(center)
+	if damage_amount > 0:
+		_emit("gun_area_released", {"style": "suppress", "source_id": source_id, "origin": source["position"], "center": center, "footprint": footprint.intersection(Rect2i(Vector2i.ZERO, Vector2i.ONE * board_size))})
 	var hit_targets: Array[int] = []
 	for target_id: int in players.size():
 		if target_id == source_id or not bool(players[target_id].get("alive", false)):
 			continue
 		var target_position: Vector2i = players[target_id].get("position", Vector2i.ZERO) as Vector2i
-		if maxi(absi(target_position.x - center.x), absi(target_position.y - center.y)) <= 1:
+		if footprint.has_point(target_position):
 			hit_targets.append(target_id)
-			_deal_damage(target_id, damage_amount, "normal", source_id, true, {"single_target": false, "area": true, "pressure_bonus": 0, "card_effect": true})
+			_deal_damage(target_id, damage_amount, "normal", source_id, true, {"single_target": false, "area": true, "pressure_bonus": 0, "card_effect": true, "cause": "suppress"})
 	_emit("area_card_resolved", {"player_id": source_id, "card_id": card_id, "position": _position_payload(center), "resource_spent": damage_amount, "target_ids": hit_targets, "message": "%s 消耗%d点资源发动【压制】，命中%d名角色。" % [String(source.get("name", "")), damage_amount, hit_targets.size()]})
 
 
@@ -2868,9 +3247,8 @@ func _resolve_exclusive(source_id: int, card_id: String) -> void:
 		var target_hand: Array = players[target_id].get("hand", []) as Array
 		if target_hand.is_empty():
 			continue
-		var card_id_to_gain: String = String(target_hand.pop_at(rng.randi_range(0, target_hand.size() - 1)))
-		players[target_id]["hand"] = target_hand
-		(players[source_id].get("hand", []) as Array).append(card_id_to_gain)
+		var card_id_to_gain := _take_held_card_at(target_id, "hand", rng.randi_range(0, target_hand.size() - 1))
+		_gain_held_card(source_id, card_id_to_gain)
 		gained_cards.append(card_id_to_gain)
 	var source: Dictionary = players[source_id]
 	var source_flags: Dictionary = source.get("flags", {}) as Dictionary
@@ -2893,9 +3271,8 @@ func _gold_panning_options(player_id: int) -> Array[String]:
 
 func _resolve_gold_panning(player_id: int, selected_card_id: String) -> void:
 	var player_state: Dictionary = players[player_id]
-	var hand: Array = player_state.get("hand", []) as Array
 	var was_equipment := false
-	if _remove_first(hand, selected_card_id):
+	if _remove_held_card(player_id, selected_card_id):
 		(player_state.get("discard", []) as Array).append(selected_card_id)
 		_record_discard_origin(player_id, selected_card_id)
 	else:
@@ -2917,6 +3294,7 @@ func _resolve_momentum_direction(source_id: int, target_id: int, direction_id: S
 		_emit("movement_prevented", {"player_id": target_id, "source_id": source_id, "reason_id": "movement_immune", "message": "%s 免疫【气势】的卡牌位移。" % String(players[target_id].get("name", ""))})
 		return
 	var direction := {"up": Vector2i.UP, "right": Vector2i.RIGHT, "down": Vector2i.DOWN, "left": Vector2i.LEFT}.get(direction_id, Vector2i.ZERO) as Vector2i
+	var origin: Vector2i = players[target_id]["position"]
 	var moved := 0
 	for _step: int in 2:
 		var candidate: Vector2i = (players[target_id].get("position", Vector2i.ZERO) as Vector2i) + direction
@@ -2924,16 +3302,19 @@ func _resolve_momentum_direction(source_id: int, target_id: int, direction_id: S
 			break
 		players[target_id]["position"] = candidate
 		moved += 1
+	_emit_card_movement(target_id, origin)
 	_emit("momentum_resolved", {"player_id": source_id, "target_id": target_id, "direction": direction_id, "steps": moved, "message": "%s 被【气势】移动%d格。" % [String(players[target_id].get("name", "")), moved]})
 
 
 func _resolve_precision_direction(source_id: int, card_id: String, direction_id: String) -> void:
 	var direction := {"up": Vector2i.UP, "right": Vector2i.RIGHT, "down": Vector2i.DOWN, "left": Vector2i.LEFT}.get(direction_id, Vector2i.ZERO) as Vector2i
+	var origin: Vector2i = players[source_id]["position"]
 	for _step: int in 2:
 		var candidate: Vector2i = (players[source_id].get("position", Vector2i.ZERO) as Vector2i) + direction
 		if not active_bounds().has_point(candidate) or _is_occupied(candidate, source_id):
 			break
 		players[source_id]["position"] = candidate
+	_emit_card_movement(source_id, origin)
 	var definition: Dictionary = catalog.call("resolve_card", card_id) as Dictionary
 	var targets := _enemies_in_range(source_id, _definition_range(source_id, definition))
 	if targets.is_empty():
@@ -2970,14 +3351,23 @@ func _move_back_from_last_action(player_id: int, amount: int) -> void:
 	var direction := _payload_position(players[player_id].get("last_action_direction", []))
 	if direction == Vector2i.ZERO:
 		return
+	var origin: Vector2i = players[player_id]["position"]
 	for _step: int in amount:
 		var candidate: Vector2i = (players[player_id].get("position", Vector2i.ZERO) as Vector2i) - direction
 		if not active_bounds().has_point(candidate) or _is_occupied(candidate, player_id):
 			break
 		players[player_id]["position"] = candidate
+	_emit_card_movement(player_id, origin)
+
+
+func _emit_card_movement(player_id: int, origin: Vector2i) -> void:
+	var destination: Vector2i = players[player_id]["position"]
+	if origin != destination:
+		_emit("movement_resolved", {"player_id": player_id, "origin": origin, "position": destination})
 
 
 func _resolve_action(action: Dictionary) -> void:
+	var first_effect_event := event_history.size()
 	var source_id: int = int(action.get("source_id", -1))
 	var target_id: int = int(action.get("target_id", source_id))
 	var definition: Dictionary = action.get("definition", {}) as Dictionary
@@ -3023,7 +3413,16 @@ func _resolve_action(action: Dictionary) -> void:
 				if maxi(absi(area_position.x - center.x), absi(area_position.y - center.y)) <= 1:
 					_apply_effects(source_id, area_target_id, definition.get("effects", []) as Array, category, damage_bonus, range_limit, pressure_bonus, true)
 		else:
-			_apply_effects(source_id, target_id, definition.get("effects", []) as Array, category, damage_bonus, range_limit, pressure_bonus, target_id < 0)
+			var cause := ""
+			if target_id < 0 and not card_id.is_empty() and catalog.call("logical_card_id", card_id) == "shockwave_new":
+				cause = "shockwave"
+				_emit("shockwave_released", {
+					"source_id": source_id,
+					"origin": players[source_id]["position"],
+					"range": range_limit,
+					"bounds": active_bounds()
+				})
+			_apply_effects(source_id, target_id, definition.get("effects", []) as Array, category, damage_bonus, range_limit, pressure_bonus, target_id < 0, cause)
 		if not pending_discard.is_empty():
 			break
 	if bool(action.get("na1_purchased", false)) and category == "defense" and bool(players[source_id].get("alive", false)):
@@ -3046,9 +3445,21 @@ func _resolve_action(action: Dictionary) -> void:
 	if not card_id.is_empty() and source_id >= 0 and source_id < players.size():
 		var source: Dictionary = players[source_id]
 		source["last_card_id"] = card_id
+		source["last_card_virtual"] = bool(action.get("virtual", false))
 		players[source_id] = source
-		if String(catalog.call("logical_card_id", card_id)) == "annihilate_new":
+		if not bool(action.get("virtual", false)) and String(catalog.call("logical_card_id", card_id)) == "annihilate_new":
 			_recover_annihilate(source_id, card_id)
+	if bool(action.get("signal_gift", false)):
+		var damaged_ids: Array[int] = []
+		for event_index: int in range(first_effect_event, event_history.size()):
+			var event: Dictionary = event_history[event_index]
+			var damage: Dictionary = event.get("payload", {})
+			if event.get("type") == "damage" and int(damage.get("source_id", -1)) == source_id and int(damage.get("amount", 0)) > 0:
+				var victim_id := int(damage["target_id"])
+				if not damaged_ids.has(victim_id) and bool(players[victim_id].get("alive", false)):
+					damaged_ids.append(victim_id)
+		for victim_id: int in damaged_ids:
+			_draw_cards(victim_id, 1)
 	if target_id >= 0 and source_id != target_id and pending_skill_choice.is_empty():
 		_offer_shya_break(source_id, target_id)
 	if source_id >= 0 and source_id < players.size() and String(players[source_id].get("character_id", "")) == "maddy" and bool((players[source_id].get("flags", {}) as Dictionary).get("maddy_reclaim_ready", false)) and pending_skill_choice.is_empty():
@@ -3082,17 +3493,19 @@ func _finish_zc_frenzy(action: Dictionary, dealt_damage: bool) -> void:
 		_emit("skill_effect_resolved", {"player_id": player_id, "skill_id": "zc_frenzy", "message": "【狂极】未造成伤害，Z&C 失去1点生命并摸2张牌。"})
 
 
-func _apply_effects(source_id: int, target_id: int, effects: Array, category: String, damage_bonus: int, range_limit: int, pressure_bonus: int = 0, area_action: bool = false) -> void:
-	_apply_effects_from(source_id, target_id, effects, category, damage_bonus, range_limit, pressure_bonus, area_action, 0)
+func _apply_effects(source_id: int, target_id: int, effects: Array, category: String, damage_bonus: int, range_limit: int, pressure_bonus: int = 0, area_action: bool = false, cause: String = "") -> void:
+	_apply_effects_from(source_id, target_id, effects, category, damage_bonus, range_limit, pressure_bonus, area_action, 0, cause)
 
 
-func _apply_effects_from(source_id: int, target_id: int, effects: Array, category: String, damage_bonus: int, range_limit: int, pressure_bonus: int, area_action: bool, start_index: int) -> void:
+func _apply_effects_from(source_id: int, target_id: int, effects: Array, category: String, damage_bonus: int, range_limit: int, pressure_bonus: int, area_action: bool, start_index: int, cause: String = "") -> void:
 	var target_ids: Array[int] = [target_id]
 	if target_id < 0:
 		target_ids = _enemies_in_range(source_id, range_limit)
 	var bonus: int = damage_bonus + (_consume_damage_bonuses(source_id, effects, category) if start_index == 0 else 0)
 	var direct_action: bool = category == "attack" or category == "skill"
 	var damage_context: Dictionary = {"single_target": direct_action and not area_action, "area": direct_action and area_action, "pressure_bonus": pressure_bonus, "card_effect": category in ["attack", "defense", "奇异"]}
+	if not cause.is_empty():
+		damage_context["cause"] = cause
 	for effect_index: int in range(start_index, effects.size()):
 		var effect_value: Variant = effects[effect_index]
 		var effect: Dictionary = effect_value as Dictionary
@@ -3132,7 +3545,13 @@ func _apply_single_effect(source_id: int, target_id: int, effect: Dictionary, ca
 	var amount: int = int(effect.get("amount", 0))
 	match operation:
 		"damage":
-			damage_context["last_damage"] = _deal_damage(target_id, maxi(0, amount + damage_bonus), String(effect.get("kind", "normal")), source_id, category == "attack", damage_context)
+			var hit_context := damage_context
+			var visual := String(effect.get("visual", ""))
+			if not visual.is_empty() and category == "attack" and bool(damage_context.get("single_target", false)) and source_id != target_id:
+				hit_context = damage_context.duplicate()
+				hit_context["weapon_visual"] = visual
+				hit_context["weapon_origin"] = players[source_id]["position"]
+			damage_context["last_damage"] = _deal_damage(target_id, maxi(0, amount + damage_bonus), String(effect.get("kind", "normal")), source_id, category == "attack", hit_context)
 		"damage_missing_health":
 			var source: Dictionary = players[source_id]
 			var missing_health := maxi(0, int(source.get("max_health", 0)) - int(source.get("health", 0)))
@@ -3160,9 +3579,7 @@ func _apply_single_effect(source_id: int, target_id: int, effect: Dictionary, ca
 		"armor":
 			_gain_armor(target_id, amount)
 		"double_armor":
-			var source: Dictionary = players[source_id]
-			source["armor"] = maxi(0, int(source.get("armor", 0)) * 2)
-			players[source_id] = source
+			_set_armor(source_id, maxi(0, int(players[source_id].get("armor", 0)) * 2))
 		"iron_wall":
 			var had_armor: bool = int(players[source_id].get("armor", 0)) > 0
 			_gain_armor(source_id, 1)
@@ -3206,6 +3623,42 @@ func _apply_single_effect(source_id: int, target_id: int, effect: Dictionary, ca
 			_change_max_health(target_id, amount, String(effect.get("source_id", "effect")))
 		"trigger_event":
 			_draw_event(source_id)
+		"choose_recovery_pair":
+			var card_ids: Array = effect["card_ids"]
+			var pairs: Array[String] = []
+			for first: int in card_ids.size():
+				for second: int in range(first + 1, card_ids.size()):
+					pairs.append("%s|%s" % [card_ids[first], card_ids[second]])
+			_request_skill_choice(source_id, "event_recovery_pair", "guitar_analysis_two_new", pairs)
+		"madmen_cult":
+			if _equipped_logical_id(source_id, "weapon") in ["ritual_dagger", "ritual_dagger_new"]:
+				_change_max_health(source_id, 1, "madmen_cult_new")
+				_heal(source_id, 1)
+				_emit("event_resolved", {"player_id": source_id, "event_id": "madmen_cult_new", "message": "【疯子教团】仪式匕首使生命上限增加1点，并回复1点生命。"})
+			else:
+				_change_resource(source_id, "stamina", -1)
+				_change_resource(source_id, "mana", -1)
+				_emit("event_resolved", {"player_id": source_id, "event_id": "madmen_cult_new", "message": "【疯子教团】失去1点体力和1点法力，最低降至0。"})
+		"shengyue_heal":
+			var recipient := players[source_id]
+			var restored := int(recipient["max_health"]) - int(recipient["health"])
+			if restored > 0 and bool(recipient["alive"]):
+				recipient["shengyue_debt"] = int(recipient.get("shengyue_debt", 0)) + restored
+				_heal(source_id, restored)
+				_emit("event_resolved", {"player_id": source_id, "event_id": "shengyue_wizard", "amount": restored, "message": "【盛跃术士】已回复%d点生命，本轮结束时承受等量真实伤害。" % restored})
+		"remnants_next_turn":
+			players[source_id]["remnants_next_turn"] = true
+			_emit("event_resolved", {"player_id": source_id, "event_id": "revolutionary_remnants_new", "message": "【革命军残部】将在自己的下回合开始时生效。"})
+		"pilot_move":
+			_offer_pilot_move(source_id)
+		"map_traps":
+			_map_nearby_traps(source_id, int(effect.get("radius", 3)))
+		"surge_market":
+			var hand: Array = players[source_id]["hand"]
+			if not hand.is_empty():
+				_request_skill_choice(source_id, "surge_market_count", "surge_market_new", range(hand.size() + 1))
+		"berserker_wizard":
+			_offer_berserker_wizard(source_id)
 		"status":
 			_apply_status(target_id, String(effect.get("status", "")), int(effect.get("stacks", 1)), source_id)
 		"remove_status":
@@ -3216,7 +3669,7 @@ func _apply_single_effect(source_id: int, target_id: int, effect: Dictionary, ca
 			_change_coins(source_id, amount)
 		"extra_action":
 			# Old v5 data can still be inspected for migration and targeted tests,
-			# but v10 has no action-point resource to modify.
+			# but v11 has no action-point resource to modify.
 			_emit("legacy_effect_ignored", {"player_id": source_id, "effect": "extra_action", "message": "旧版额外行动效果在新版无行动点规则中不结算。"})
 		"extra_move":
 			var source: Dictionary = players[source_id]
@@ -3225,17 +3678,10 @@ func _apply_single_effect(source_id: int, target_id: int, effect: Dictionary, ca
 		"push":
 			_push_target(source_id, target_id, amount)
 		"radial_push":
-			if not bool((players[target_id].get("flags", {}) as Dictionary).get("movement_immune", false)):
-				var delta := (players[target_id].get("position", Vector2i.ZERO) as Vector2i) - (players[source_id].get("position", Vector2i.ZERO) as Vector2i)
-				var candidate := (players[target_id].get("position", Vector2i.ZERO) as Vector2i) + Vector2i(signi(delta.x), signi(delta.y))
-				if active_bounds().has_point(candidate) and not _is_occupied(candidate, target_id):
-					players[target_id]["position"] = candidate
-				else:
-					_deal_damage(target_id, 1, "true", source_id, false)
+			var push_context := {"shockwave_from": players[target_id]["position"]} if damage_context.get("cause") == "shockwave" else {}
+			_push_target(source_id, target_id, 1, push_context, true)
 		"break_armor":
-			var target: Dictionary = players[target_id]
-			target["armor"] = maxi(0, int(target.get("armor", 0)) - amount)
-			players[target_id] = target
+			_set_armor(target_id, maxi(0, int(players[target_id].get("armor", 0)) - amount))
 		"steal_card":
 			_steal_card(source_id, target_id)
 		"self_discard":
@@ -3357,6 +3803,71 @@ func _resolve_landing(player_id: int) -> void:
 
 
 func _draw_event(player_id: int) -> void:
+	queued_event_steps.append({"player_id": player_id, "bonus": false})
+	_resolve_queued_event_steps()
+
+
+func _offer_pilot_move(player_id: int) -> void:
+	var paths: Dictionary = {}
+	for command: Dictionary in _legal_move_commands(player_id, true):
+		var path: Array = (command["payload"] as Dictionary)["path"]
+		paths[_tile_key(_payload_position(path.back()))] = path
+	if paths.is_empty():
+		return
+	var options := paths.keys()
+	options.append("skip")
+	_request_skill_choice(player_id, "pilot_destination", "pilot_new", options, {"paths": paths})
+
+
+func _offer_berserker_wizard(player_id: int) -> void:
+	if players[player_id]["character_id"] == "zc":
+		_draw_cards(player_id, 3)
+		_emit("event_resolved", {"player_id": player_id, "event_id": "berserker_wizard", "message": "【狂极术士】Z&C 改为摸3张牌。"})
+		return
+	var eligible: Array[String] = []
+	for card_id: String in players[player_id]["hand"]:
+		if _card_definition_for_player(player_id, card_id).get("category") == "奇异":
+			eligible.append(card_id)
+	if eligible.size() < 2:
+		_apply_single_effect(player_id, player_id, {"op": "max_resource", "resource": "stamina", "amount": -1}, "event", 0)
+		return
+	var options := [0]
+	for amount: int in range(2, eligible.size() + 1):
+		options.append(amount)
+	_request_skill_choice(player_id, "berserker_wizard_count", "berserker_wizard", options, {"eligible_card_ids": eligible})
+
+
+func _map_nearby_traps(player_id: int, radius: int) -> void:
+	var center: Vector2i = players[player_id]["position"]
+	var mapped: Dictionary = players[player_id].get("mapped_traps", {})
+	var area := Rect2i(center - Vector2i.ONE * radius, Vector2i.ONE * (radius * 2 + 1))
+	var newly_mapped := 0
+	for position: Vector2i in trap_tiles:
+		var key := _tile_key(position)
+		if area.has_point(position) and tile_kind(position) == "trap" and not mapped.has(key):
+			mapped[key] = true
+			newly_mapped += 1
+	players[player_id]["mapped_traps"] = mapped
+	_emit("traps_mapped", {"player_id": player_id, "amount": newly_mapped, "message": "%s 通过【图师】标记了%d个陷阱。" % [String(players[player_id]["name"]), newly_mapped]})
+
+
+func is_mapped_trap(player_id: int, position: Vector2i) -> bool:
+	return (players[player_id].get("mapped_traps", {}) as Dictionary).has(_tile_key(position))
+
+
+func _resolve_queued_event_steps() -> void:
+	while not finished and not queued_event_steps.is_empty() and pending_action.is_empty() and pending_event.is_empty() and pending_discard.is_empty() and pending_skill_choice.is_empty() and pending_skill_discard.is_empty() and not profession_choice_pending:
+		var request: Dictionary = queued_event_steps.pop_front()
+		var player_id := int(request["player_id"])
+		if not bool(players[player_id].get("alive", false)):
+			continue
+		if request.has("card_id"):
+			_play_event_recovery_card(player_id, String(request["card_id"]))
+		else:
+			_draw_single_event(player_id, bool(request["bonus"]))
+
+
+func _draw_single_event(player_id: int, bonus: bool) -> void:
 	last_event = event_deck.call("draw") as Dictionary
 	if last_event.is_empty():
 		return
@@ -3365,15 +3876,16 @@ func _draw_event(player_id: int) -> void:
 		pending_event = last_event.duplicate(true)
 	else:
 		_apply_effects(player_id, player_id, last_event.get("effects", []) as Array, "event", 0, 0)
-	var explorer_flags: Dictionary = players[player_id].get("match_flags", {}) as Dictionary
-	if _equipped_logical_id(player_id, "accessory") == "explorer_hat_new" and not bool(explorer_flags.get("explorer_hat_triggering", false)):
-		explorer_flags["explorer_hat_triggering"] = true
-		players[player_id]["match_flags"] = explorer_flags
+	if not bonus and _equipped_logical_id(player_id, "accessory") == "explorer_hat_new":
 		_emit("equipment_triggered", {"player_id": player_id, "card_id": "explorer_hat_new", "message": "【探险家帽】额外触发一个随机事件。"})
-		_draw_event(player_id)
-		explorer_flags = players[player_id].get("match_flags", {}) as Dictionary
-		explorer_flags.erase("explorer_hat_triggering")
-		players[player_id]["match_flags"] = explorer_flags
+		queued_event_steps.push_front({"player_id": player_id, "bonus": true})
+
+
+func _play_event_recovery_card(player_id: int, card_id: String) -> void:
+	var definition: Dictionary = catalog.call("resolve_card", card_id)
+	_record_public_card(player_id, card_id, player_id, "card")
+	_emit("card_played", {"player_id": player_id, "target_id": player_id, "card_id": card_id, "virtual": true, "message": "%s 免费使用【%s】。" % [String(players[player_id]["name"]), String(definition["name"])]})
+	_resolve_action({"source_id": player_id, "target_id": player_id, "definition": definition, "category": "defense", "card_id": card_id, "virtual": true})
 
 
 func _event_choice_is_legal(active: Dictionary, choice: Dictionary) -> bool:
@@ -3537,7 +4049,7 @@ func _definition_range(player_id: int, definition: Dictionary) -> int:
 		return board_size
 	if category != "attack":
 		return int(definition.get("range", 0))
-	if bool((players[player_id].get("flags", {}) as Dictionary).get("attacks_ignore_distance", false)):
+	if player_id == active_player_index and bool((players[player_id].get("flags", {}) as Dictionary).get("attacks_ignore_distance", false)):
 		return board_size
 	var profession := String(players[player_id].get("profession", ""))
 	var result := int(PROFESSION_ATTACK_RANGES.get(profession, 1))
@@ -3577,7 +4089,7 @@ func _apply_start_turn_equipment(player_id: int) -> void:
 				_draw_cards(player_id, 2)
 			triggered = true
 	if _equipped_logical_id(player_id, "armor") == "endless_line_new":
-		(players[player_id].get("hand", []) as Array).append("defensive_line_new#001")
+		_gain_held_card(player_id, "defensive_line_new#001")
 		_emit("card_created", {"player_id": player_id, "card_id": "defensive_line_new#001", "message": "%s 的【无尽防线】将【防线】置入手牌。" % String(players[player_id].get("name", ""))})
 	var weapon_id := _equipped_logical_id(player_id, "weapon")
 	if weapon_id == "heavy_blade_new":
@@ -3642,6 +4154,8 @@ func _deal_damage(target_id: int, amount: int, kind: String, source_id: int, is_
 		return 0
 	var target: Dictionary = players[target_id]
 	var source: Dictionary = players[source_id] if source_id >= 0 and source_id < players.size() else {}
+	var bypass_defenses := is_attack and source_id == active_player_index and bool((source.get("flags", {}) as Dictionary).get("attacks_ignore_armor", false))
+	var defender_armor := "" if bypass_defenses else _equipped_logical_id(target_id, "armor")
 	var decoy_flags: Dictionary = target.get("flags", {}) as Dictionary
 	if bool(decoy_flags.get("decoy_ready", false)):
 		decoy_flags.erase("decoy_ready")
@@ -3664,7 +4178,7 @@ func _deal_damage(target_id: int, amount: int, kind: String, source_id: int, is_
 		_emit("guard_redirected", {"player_id": guard_owner_id, "target_id": target_id, "amount": guarded_damage, "message": "%s 为%s承受伤害并获得1点护甲。" % [String(players[guard_owner_id].get("name", "")), String(target.get("name", ""))]})
 		return 0
 	var charm_damage_flags: Dictionary = target.get("flags", {}) as Dictionary
-	if _equipped_logical_id(target_id, "armor") == "shadow_charm_new" and bool(charm_damage_flags.get("shadow_charm_ready", false)):
+	if defender_armor == "shadow_charm_new" and bool(charm_damage_flags.get("shadow_charm_ready", false)):
 		charm_damage_flags.erase("shadow_charm_ready")
 		target["flags"] = charm_damage_flags
 		players[target_id] = target
@@ -3674,14 +4188,14 @@ func _deal_damage(target_id: int, amount: int, kind: String, source_id: int, is_
 		_emit("damage_prevented", {"source_id": source_id, "target_id": target_id, "amount": amount, "reason_id": "k_brain", "message": "%s 本回合无法造成伤害。" % String(source.get("name", ""))})
 		return 0
 	var final_amount: int = amount
-	if _equipped_logical_id(target_id, "armor") == "resonance_robe_new" and kind != "true":
+	if defender_armor == "resonance_robe_new" and kind != "true":
 		var negative_statuses: Dictionary = target.get("statuses", {}) as Dictionary
 		var negative_count := 0
 		for status_id: String in ["paralyze", "bleed", "poison", "confusion", "scorch"]:
 			if int(negative_statuses.get(status_id, 0)) > 0:
 				negative_count += 1
 		final_amount = maxi(0, final_amount - mini(3, negative_count))
-	if _equipped_logical_id(target_id, "armor") == "rhythm_armor_new":
+	if defender_armor == "rhythm_armor_new":
 		var rhythm_flags: Dictionary = target.get("match_flags", {}) as Dictionary
 		var rhythm_round := int(rhythm_flags.get("rhythm_armor_round", -1))
 		var received := int(rhythm_flags.get("rhythm_armor_damage", 0)) if rhythm_round == completed_rounds else 0
@@ -3695,7 +4209,7 @@ func _deal_damage(target_id: int, amount: int, kind: String, source_id: int, is_
 			final_amount = maxi(0, final_amount - 1)
 			kunai_flags["shuriken_guard_round"] = completed_rounds
 			target["match_flags"] = kunai_flags
-	if _equipped_logical_id(target_id, "armor") == "lost_path_new" and not bool(damage_context.get("card_effect", false)):
+	if defender_armor == "lost_path_new" and not bool(damage_context.get("card_effect", false)):
 		_emit("damage_prevented", {"source_id": source_id, "target_id": target_id, "amount": amount, "reason_id": "lost_path", "message": "%s 的【迷途】免疫非卡牌伤害。" % String(target.get("name", ""))})
 		return 0
 	var hell_forge_bonus := false
@@ -3708,7 +4222,7 @@ func _deal_damage(target_id: int, amount: int, kind: String, source_id: int, is_
 	if not source.is_empty() and source_id != target_id and _equipped_logical_id(source_id, "weapon") == "hell_forge_sword_new" and not bool((source.get("flags", {}) as Dictionary).get("hell_forge_used", false)):
 		final_amount += 1
 		hell_forge_bonus = true
-	if target_id == active_player_index and _equipped_logical_id(target_id, "armor") == "crimson_cape_new":
+	if target_id == active_player_index and defender_armor == "crimson_cape_new":
 		final_amount = maxi(0, final_amount - 1)
 	if not source.is_empty() and source_id != target_id and String(source.get("character_id", "")) == "ginger" and int(target.get("health", 0)) * 2 <= int(target.get("max_health", 1)):
 		final_amount += 1
@@ -3732,7 +4246,7 @@ func _deal_damage(target_id: int, amount: int, kind: String, source_id: int, is_
 			final_amount = maxi(0, final_amount - 1)
 		if (kind == "fire" or kind == "lightning") and _equipped_logical_id(target_id, "accessory") == "moonlight_protection":
 			final_amount = maxi(0, final_amount - 1)
-		if is_attack and _equipped_logical_id(target_id, "armor") == "bastion":
+		if is_attack and defender_armor == "bastion":
 			var target_flags: Dictionary = target.get("flags", {}) as Dictionary
 			if not bool(target_flags.get("bastion_used", false)):
 				final_amount = maxi(0, final_amount - 1)
@@ -3747,11 +4261,17 @@ func _deal_damage(target_id: int, amount: int, kind: String, source_id: int, is_
 			na1_flags["na1_gold_prevent_round"] = completed_rounds
 			target["match_flags"] = na1_flags
 			_emit("damage_prevented", {"target_id": target_id, "amount": coin_block, "reason_id": "na1_gold", "message": "Na1 通过【金纵】失去1枚金币，抵消1点伤害；本整轮不再触发。"})
-	var ignores_armor := source_id >= 0 and source_id < players.size() and is_attack and (bool((players[source_id].get("flags", {}) as Dictionary).get("attacks_ignore_armor", false)) or _equipped_logical_id(source_id, "weapon") == "needle_new")
+	var ignores_armor := bypass_defenses or (is_attack and not source.is_empty() and _equipped_logical_id(source_id, "weapon") == "needle_new")
+	var blocked := 0
 	if kind != "true" and kind != "piercing" and final_amount > 0 and not ignores_armor:
-		var blocked: int = mini(int(target.get("armor", 0)), final_amount)
+		blocked = mini(int(target.get("armor", 0)), final_amount)
 		target["armor"] = int(target.get("armor", 0)) - blocked
 		final_amount -= blocked
+	if final_amount > 0 and source_id == active_player_index and source_id != target_id:
+		var source_flags: Dictionary = players[source_id]["flags"]
+		if source_flags.erase("guitar_first_damage_ready"):
+			final_amount += 1
+			_emit("event_bonus_applied", {"player_id": source_id, "target_id": target_id, "event_id": "guitar_analysis_one_new", "message": "木吉他的力量分析之一：本次伤害加1。"})
 	target["health"] = int(target.get("health", 0)) - final_amount
 	if final_amount > 0:
 		var damage_flags: Dictionary = target.get("match_flags", {}) as Dictionary
@@ -3768,7 +4288,7 @@ func _deal_damage(target_id: int, amount: int, kind: String, source_id: int, is_
 			players[target_id] = target
 			_emit("death_fight_triggered", {"player_id": target_id, "message": "%s 触发【死战】：失去1点生命上限并回复至1生命。" % String(target.get("name", ""))})
 			return final_amount
-		if _equipped_logical_id(target_id, "armor") == "black_hound_new":
+		if defender_armor == "black_hound_new":
 			var restored := 1 - int(target.get("health", 0))
 			var hound_flags: Dictionary = target.get("match_flags", {}) as Dictionary
 			hound_flags["black_hound_debt"] = int(hound_flags.get("black_hound_debt", 0)) + restored
@@ -3777,7 +4297,7 @@ func _deal_damage(target_id: int, amount: int, kind: String, source_id: int, is_
 			players[target_id] = target
 			_emit("black_hound_triggered", {"player_id": target_id, "restored": restored, "message": "%s 的【黑犬之佑】恢复至1生命，回合结束后偿还%d点代价。" % [String(target.get("name", "")), restored]})
 			return final_amount
-	if final_amount > 0 and _equipped_logical_id(target_id, "armor") == "hell_armor_new":
+	if final_amount > 0 and defender_armor == "hell_armor_new":
 		_gain_armor(target_id, final_amount)
 	var is_area: bool = bool(damage_context.get("area", false))
 	var is_single_target: bool = bool(damage_context.get("single_target", false))
@@ -3788,15 +4308,26 @@ func _deal_damage(target_id: int, amount: int, kind: String, source_id: int, is_
 		match_metrics["single_target_damage"] = int(match_metrics.get("single_target_damage", 0)) + final_amount
 	if pressure_damage > 0:
 		match_metrics["pressure_damage"] = int(match_metrics.get("pressure_damage", 0)) + pressure_damage
-	_emit("damage", {
+	var damage_payload := {
 		"source_id": source_id,
 		"target_id": target_id,
 		"amount": final_amount,
+		"armor_blocked": blocked,
 		"kind": kind,
+		"cause": damage_context.get("cause", ""),
+		"position": damage_context.get("impact_position", target["position"]),
 		"area": is_area,
 		"duel_pressure_bonus": int(damage_context.get("pressure_bonus", 0)),
 		"message": "%s 受到%d点%s伤害。" % [String(target.get("name", "")), final_amount, _damage_name(kind)]
-	})
+	}
+	if damage_context.has("weapon_origin") and (final_amount > 0 or blocked > 0):
+		damage_payload["weapon_visual"] = damage_context["weapon_visual"]
+		damage_payload["weapon_origin"] = damage_context["weapon_origin"]
+	if damage_context.has("shockwave_from"):
+		damage_payload["shockwave_from"] = damage_context["shockwave_from"]
+	if is_attack and source_id != target_id and not source.is_empty():
+		damage_payload["attack_origin"] = source["position"]
+	_emit("damage", damage_payload)
 	if final_amount > 0 and source_id >= 0 and source_id < players.size() and source_id != target_id:
 		if hell_forge_bonus:
 			var forge_flags: Dictionary = players[source_id].get("flags", {}) as Dictionary
@@ -3846,19 +4377,19 @@ func _deal_damage(target_id: int, amount: int, kind: String, source_id: int, is_
 			if int(source_skill_uses.get("maddy_reclamation", 0)) < 1:
 				source_flags["maddy_reclaim_ready"] = true
 				players[source_id]["flags"] = source_flags
-	if final_amount > 0 and source_id >= 0 and source_id < players.size() and source_id != target_id and not bool(damage_context.get("thorn_reflect", false)) and _equipped_logical_id(target_id, "armor") == "thorn_armor_new":
-		_deal_damage(source_id, 1, "normal", target_id, false, {"thorn_reflect": true})
+	if final_amount > 0 and source_id >= 0 and source_id < players.size() and source_id != target_id and not bool(damage_context.get("equipment_reaction", false)) and defender_armor == "thorn_armor_new":
+		_deal_damage(source_id, 1, "normal", target_id, false, {"equipment_reaction": true})
 		_emit("thorn_reflected", {"player_id": target_id, "target_id": source_id, "amount": 1, "message": "%s 的【荆棘铠甲】反造成1点伤害。" % String(players[target_id].get("name", ""))})
-	if final_amount > 0 and source_id >= 0 and source_id < players.size() and source_id != target_id and _equipped_logical_id(target_id, "armor") == "strange_face_new" and not (players[target_id].get("hand", []) as Array).is_empty() and not (players[source_id].get("hand", []) as Array).is_empty() and pending_skill_choice.is_empty():
+	if final_amount > 0 and source_id >= 0 and source_id < players.size() and source_id != target_id and defender_armor == "strange_face_new" and not (players[target_id].get("hand", []) as Array).is_empty() and not (players[source_id].get("hand", []) as Array).is_empty() and pending_skill_choice.is_empty():
 		_request_skill_choice(target_id, "strange_face_self_card", "strange_face_new", (players[target_id].get("hand", []) as Array).duplicate(), {"attacker_id": source_id})
-	if final_amount > 0 and source_id >= 0 and source_id < players.size() and source_id != target_id and _equipped_logical_id(target_id, "armor") == "fear_shield_new":
-		_push_target(target_id, source_id, 1)
+	if final_amount > 0 and source_id >= 0 and source_id < players.size() and source_id != target_id and not bool(damage_context.get("equipment_reaction", false)) and defender_armor == "fear_shield_new":
+		_push_target(target_id, source_id, 1, {"equipment_reaction": true})
 		_emit("fear_shield_triggered", {"player_id": target_id, "target_id": source_id, "message": "%s 的【恐盾】令伤害来源后退1格。" % String(players[target_id].get("name", ""))})
-	if final_amount > 0 and source_id >= 0 and source_id < players.size() and source_id != target_id and _equipped_logical_id(target_id, "armor") == "flame_cape_new":
-		_deal_damage(source_id, 1, "fire", target_id, false, {"flame_cape_reflect": true})
+	if final_amount > 0 and source_id >= 0 and source_id < players.size() and source_id != target_id and not bool(damage_context.get("equipment_reaction", false)) and defender_armor == "flame_cape_new":
+		_deal_damage(source_id, 1, "fire", target_id, false, {"equipment_reaction": true})
 		_apply_status(source_id, "scorch", 1, target_id)
 		_emit("flame_cape_triggered", {"player_id": target_id, "target_id": source_id, "message": "%s 的【火焰披风】反造成火焰伤害并施加灼热。" % String(players[target_id].get("name", ""))})
-	if final_amount > 0 and source_id >= 0 and source_id < players.size() and source_id != target_id and _equipped_logical_id(target_id, "armor") == "burning_cape_new" and pending_skill_choice.is_empty():
+	if final_amount > 0 and source_id >= 0 and source_id < players.size() and source_id != target_id and defender_armor == "burning_cape_new" and pending_skill_choice.is_empty():
 		var cape_options := _elemental_hand_cards(target_id)
 		if not cape_options.is_empty():
 			_request_skill_choice(target_id, "burning_cape_discard", "burning_cape_new", cape_options, {"attacker_id": source_id})
@@ -3965,9 +4496,16 @@ func _check_ginger_breakthrough(player_id: int) -> void:
 
 
 func _gain_armor(player_id: int, amount: int) -> void:
+	_set_armor(player_id, clampi(int(players[player_id].get("armor", 0)) + amount, 0, armor_cap))
+
+
+func _set_armor(player_id: int, total: int) -> void:
 	var target: Dictionary = players[player_id]
-	target["armor"] = clampi(int(target.get("armor", 0)) + amount, 0, armor_cap)
+	var change := total - int(target.get("armor", 0))
+	target["armor"] = total
 	players[player_id] = target
+	if change != 0:
+		_emit("armor_changed", {"player_id": player_id, "position": target["position"], "amount": change})
 
 
 func _change_resource(player_id: int, resource: String, amount: int) -> void:
@@ -3977,8 +4515,12 @@ func _change_resource(player_id: int, resource: String, amount: int) -> void:
 		target[resource] = 0
 		players[player_id] = target
 		return
-	target[resource] = clampi(int(target.get(resource, 0)) + amount, 0, int(target.get(maximum_key, 0)))
+	var previous := int(target.get(resource, 0))
+	target[resource] = clampi(previous + amount, 0, int(target.get(maximum_key, 0)))
 	players[player_id] = target
+	var gained := int(target[resource]) - previous
+	if gained > 0:
+		_emit("resource_gained", {"player_id": player_id, "position": target["position"], "resource": resource, "amount": gained})
 
 
 func _change_max_health(player_id: int, amount: int, source_id: String = "effect") -> void:
@@ -4000,8 +4542,12 @@ func _change_coins(player_id: int, amount: int) -> void:
 			amount += 1
 			flags["gold_magnet_bonus_count"] = bonus_count + 1
 			target["flags"] = flags
-	target["coins"] = maxi(0, int(target.get("coins", 0)) + amount)
+	var previous := int(target.get("coins", 0))
+	target["coins"] = maxi(0, previous + amount)
 	players[player_id] = target
+	var gained := int(target["coins"]) - previous
+	if gained > 0:
+		_emit("coins_gained", {"player_id": player_id, "position": target["position"], "amount": gained})
 
 
 func _apply_status(player_id: int, status_id: String, stacks: int, source_id: int = -1) -> void:
@@ -4052,7 +4598,7 @@ func _apply_status(player_id: int, status_id: String, stacks: int, source_id: in
 	target["statuses"] = statuses
 	target["status_sources"] = status_sources
 	players[player_id] = target
-	_emit("status_applied", {"player_id": player_id, "status": status_id, "stacks": int(statuses.get(status_id, 0)), "message": "%s 获得%s。" % [String(target.get("name", "")), String(status_definition.get("name", status_id))]})
+	_emit("status_applied", {"player_id": player_id, "position": target["position"], "status": status_id, "stacks": int(statuses.get(status_id, 0)), "message": "%s 获得%s。" % [String(target.get("name", "")), String(status_definition.get("name", status_id))]})
 	if status_id == "poison" and int(statuses.get("poison", 0)) >= 4:
 		statuses.erase("poison")
 		var poison_source_id: int = int(status_sources.get("poison", -1))
@@ -4060,7 +4606,7 @@ func _apply_status(player_id: int, status_id: String, stacks: int, source_id: in
 		target["statuses"] = statuses
 		target["status_sources"] = status_sources
 		players[player_id] = target
-		_deal_damage(player_id, 3, "true", poison_source_id, false)
+		_deal_damage(player_id, 3, "true", poison_source_id, false, {"cause": "poison_burst"})
 
 
 func _apply_modifier(player_id: int, modifier_id: String, stacks: int) -> void:
@@ -4104,28 +4650,97 @@ func _decrement_status(statuses: Dictionary, status_id: String) -> void:
 		statuses.erase(status_id)
 
 
-func _push_target(source_id: int, target_id: int, amount: int) -> void:
-	if amount <= 0:
-		return
-	if bool((players[target_id].get("flags", {}) as Dictionary).get("movement_immune", false)):
-		_emit("movement_prevented", {"player_id": target_id, "source_id": source_id, "reason_id": "mountain_still", "message": "%s 以【不动如山】免疫了位移。" % String(players[target_id].get("name", ""))})
-		return
-	var source_position: Vector2i = players[source_id].get("position", Vector2i.ZERO) as Vector2i
-	var target_position: Vector2i = players[target_id].get("position", Vector2i.ZERO) as Vector2i
-	var delta: Vector2i = target_position - source_position
-	var direction: Vector2i = Vector2i(signi(delta.x), 0) if absi(delta.x) >= absi(delta.y) else Vector2i(0, signi(delta.y))
-	if direction == Vector2i.ZERO:
-		return
-	var destination: Vector2i = target_position
+func displacement_preview(source_id: int, card_id: String, target_id: int) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	var logical_id := String(catalog.call("logical_card_id", card_id))
+	if logical_id not in ["hand_repel_new", "shockwave_new"]:
+		return result
+	var definition: Dictionary = _apply_weapon_targeting(source_id, catalog.call("resolve_card", card_id) as Dictionary)
+	var radial := logical_id == "shockwave_new"
+	var targets: Array[int] = [target_id]
+	if target_id < 0:
+		targets = _enemies_in_range(source_id, _definition_range(source_id, definition))
+	elif _equipped_logical_id(source_id, "weapon") == "mortar_new":
+		targets = _enemies_in_range(target_id, 1)
+		targets.erase(source_id)
+		targets.append(target_id)
+		targets.sort()
+	var positions := _occupied_positions()
+	var source_position: Vector2i = positions[source_id]
+	for player_id: int in targets:
+		var step := _plan_push(source_position, player_id, positions, 1 if radial else 2, radial)
+		result.append(step)
+		positions[player_id] = step["to"]
+	if not radial and target_id >= 0:
+		result.append(_plan_push(positions[target_id], source_id, positions, 1, false))
+	return result
+
+
+func _occupied_positions() -> Dictionary:
+	var positions := {}
+	for player_id: int in players.size():
+		if bool(players[player_id].get("alive", false)):
+			positions[player_id] = players[player_id]["position"]
+	return positions
+
+
+func _plan_push(source_position: Vector2i, target_id: int, positions: Dictionary, amount: int, radial: bool) -> Dictionary:
+	var origin: Vector2i = positions.get(target_id, players[target_id]["position"])
+	var immune := bool((players[target_id].get("flags", {}) as Dictionary).get("movement_immune", false))
+	var plan := {"player_id": target_id, "from": origin, "to": origin, "immune": immune, "collision_damage": 0}
+	var delta := origin - source_position
+	if immune or delta == Vector2i.ZERO:
+		return plan
+	var direction := Vector2i(signi(delta.x), signi(delta.y))
+	if not radial:
+		direction = Vector2i(direction.x, 0) if absi(delta.x) >= absi(delta.y) else Vector2i(0, direction.y)
+	var destination := origin
 	for _step: int in amount:
-		var candidate: Vector2i = destination + direction
-		if not active_bounds().has_point(candidate) or _is_occupied(candidate, target_id):
-			_deal_damage(target_id, 1, "true", source_id, false)
+		var candidate := destination + direction
+		var blocker: Variant = positions.find_key(candidate)
+		var collapsed := tile_kind(candidate) == "collapsed"
+		if collapsed or blocker != null:
+			plan["collision_damage"] = 1
+			plan["blocked_cell"] = candidate
+			plan["blocker_id"] = -1 if blocker == null or collapsed else int(blocker)
+			if collapsed:
+				var board := Rect2i(Vector2i.ZERO, Vector2i.ONE * board_size)
+				plan["obstacle"] = "collapse" if board.has_point(candidate) else "edge"
+			else:
+				plan["obstacle"] = "player"
 			break
 		destination = candidate
-	var target: Dictionary = players[target_id]
-	target["position"] = destination
-	players[target_id] = target
+	plan["to"] = destination
+	return plan
+
+
+func _push_target(source_id: int, target_id: int, amount: int, damage_context: Dictionary = {}, radial: bool = false) -> void:
+	if amount <= 0:
+		return
+	var plan := _plan_push(players[source_id]["position"], target_id, _occupied_positions(), amount, radial)
+	if bool(plan["immune"]):
+		if not radial:
+			_emit("movement_prevented", {"player_id": target_id, "source_id": source_id, "reason_id": "mountain_still", "message": "%s 以【不动如山】免疫了位移。" % String(players[target_id].get("name", ""))})
+		return
+	var hit_obstacle := int(plan["collision_damage"]) > 0
+	if plan["from"] != plan["to"] or hit_obstacle:
+		var knockback := {
+			"source_id": source_id,
+			"target_id": target_id,
+			"from": plan["from"],
+			"to": plan["to"],
+			"blocked_cell": plan.get("blocked_cell", plan["to"]),
+			"hit_obstacle": hit_obstacle
+		}
+		if damage_context.has("shockwave_from"):
+			knockback["shockwave_from"] = damage_context["shockwave_from"]
+		_emit("knockback", knockback)
+	if hit_obstacle:
+		var collision_context := damage_context.duplicate()
+		collision_context["cause"] = "collision"
+		collision_context["impact_position"] = plan["to"]
+		_deal_damage(target_id, int(plan["collision_damage"]), "true", source_id, false, collision_context)
+	players[target_id]["position"] = plan["to"]
 
 
 func _steal_card(source_id: int, target_id: int) -> void:
@@ -4133,8 +4748,8 @@ func _steal_card(source_id: int, target_id: int) -> void:
 	if target_hand.is_empty():
 		return
 	var index: int = rng.randi_range(0, target_hand.size() - 1)
-	var card_value: Variant = target_hand.pop_at(index)
-	(players[source_id].get("hand", []) as Array).append(card_value)
+	var card_id := _take_held_card_at(target_id, "hand", index)
+	_gain_held_card(source_id, card_id)
 
 
 func _discard_cards(player_id: int, amount: int) -> int:
@@ -4142,7 +4757,7 @@ func _discard_cards(player_id: int, amount: int) -> int:
 	var discard: Array = players[player_id].get("discard", []) as Array
 	var discarded: int = mini(amount, hand.size())
 	for _index: int in discarded:
-		var card_id: String = String(hand.pop_back())
+		var card_id := _take_held_card_at(player_id, "hand", hand.size() - 1)
 		discard.append(card_id)
 		_record_discard_origin(player_id, card_id)
 	return discarded
@@ -4165,6 +4780,10 @@ func _draw_cards(player_id: int, amount: int) -> void:
 	var common_discard: Array[String] = _string_array(target.get("common_discard", []))
 	var profession_discard: Array[String] = _string_array(target.get("profession_discard", []))
 	for _index: int in amount:
+		var signal_top: Array = target["signal_draw_top"]
+		if not signal_top.is_empty():
+			hand.append(signal_top.pop_back())
+			continue
 		if common_deck.is_empty() and not common_discard.is_empty():
 			common_deck = common_discard.duplicate()
 			common_discard.clear()
@@ -4188,6 +4807,9 @@ func _draw_cards(player_id: int, amount: int) -> void:
 	target["common_discard"] = common_discard
 	target["profession_discard"] = profession_discard
 	players[player_id] = target
+	if hand.size() > hand_before_draw:
+		_emit("cards_drawn", {"player_id": player_id, "position": target["position"], "amount": hand.size() - hand_before_draw})
+	_mark_na1_gains(player_id, "hand", hand_before_draw, hand.size())
 	if hand.size() > hand_before_draw and _equipped_logical_id(player_id, "accessory") == "wax_seal_new":
 		_draw_cards(player_id, 1)
 	if hand.size() > hand_before_draw and pending_skill_choice.is_empty():
@@ -4252,6 +4874,8 @@ func _elemental_status_for_card(definition: Dictionary) -> String:
 
 func _recover_last_card(player_id: int) -> void:
 	var target: Dictionary = players[player_id]
+	if bool(target.get("last_card_virtual", false)):
+		return
 	var card_id := String(target.get("last_card_id", ""))
 	if card_id.is_empty():
 		return
@@ -4261,7 +4885,7 @@ func _recover_last_card(player_id: int) -> void:
 	var definition: Dictionary = catalog.call("resolve_card", card_id) as Dictionary
 	var origin_key := "profession_discard" if String(definition.get("profession", "neutral")) != "neutral" and String(definition.get("category", "")) != "equipment" else "common_discard"
 	_remove_first(target.get(origin_key, []) as Array, card_id)
-	(target.get("hand", []) as Array).append(card_id)
+	_gain_held_card(player_id, card_id)
 	target["last_card_id"] = ""
 	players[player_id] = target
 	_emit("card_recovered", {"player_id": player_id, "card_id": card_id, "message": "%s 取回上一张牌【%s】。" % [String(target.get("name", "")), String(definition.get("name", card_id))]})
@@ -4275,7 +4899,7 @@ func _recover_annihilate(player_id: int, card_id: String) -> void:
 	var definition: Dictionary = catalog.call("resolve_card", card_id) as Dictionary
 	var origin_key := "profession_discard" if String(definition.get("profession", "neutral")) != "neutral" else "common_discard"
 	_remove_first(target.get(origin_key, []) as Array, card_id)
-	(target.get("hand", []) as Array).append(card_id)
+	_gain_held_card(player_id, card_id)
 	var flags: Dictionary = target.get("flags", {}) as Dictionary
 	var cost_increases: Dictionary = flags.get("annihilate_cost_increases", {}) as Dictionary
 	cost_increases[card_id] = int(cost_increases.get(card_id, 0)) + 1
@@ -4293,7 +4917,7 @@ func _recover_specific_card(player_id: int, card_id: String) -> bool:
 	var definition: Dictionary = catalog.call("resolve_card", card_id) as Dictionary
 	var origin_key := "profession_discard" if String(definition.get("profession", "neutral")) != "neutral" and String(definition.get("category", "")) != "equipment" else "common_discard"
 	_remove_first(target.get(origin_key, []) as Array, card_id)
-	(target.get("hand", []) as Array).append(card_id)
+	_gain_held_card(player_id, card_id)
 	players[player_id] = target
 	return true
 
@@ -4314,6 +4938,7 @@ func _equip(player_id: int, card_id: String, definition_override: Dictionary = {
 		equipment = target.get("equipment", {}) as Dictionary
 		(target.get("equipment_durability", {}) as Dictionary).erase(slot)
 		(target.get("equipment_copies", {}) as Dictionary).erase(slot)
+		_na1_card_left(player_id, previous)
 	equipment[slot] = card_id
 	target["equipment"] = equipment
 	var equipment_copies: Dictionary = target.get("equipment_copies", {}) as Dictionary
@@ -4373,6 +4998,7 @@ func _discard_equipment_slot(player_id: int, slot: String, source_id: String) ->
 	(target.get("discard", []) as Array).append(card_id)
 	players[player_id] = target
 	_record_discard_origin(player_id, card_id)
+	_na1_card_left(player_id, card_id)
 	_emit("equipment_destroyed", {"player_id": player_id, "slot": slot, "card_id": card_id, "source_id": source_id, "message": "%s 的装备【%s】进入弃牌堆。" % [String(target.get("name", "")), String((catalog.call("resolve_card", card_id) as Dictionary).get("name", card_id))]})
 	if was_secret_letter:
 		_deal_damage(player_id, 2, "true", -1, false)
@@ -4436,6 +5062,8 @@ func _collapse_board() -> void:
 func _settle_eliminations(initial_snapshot: Array[Dictionary]) -> void:
 	if collapse_in_progress or finished:
 		return
+	if not pending_event.is_empty() and not bool(current_player().get("alive", false)):
+		pending_event.clear()
 	if not pending_discard.is_empty():
 		var pending_player_id: int = int(pending_discard.get("player_id", -1))
 		if pending_player_id >= 0 and not bool(players[pending_player_id].get("alive", false)):
@@ -4571,11 +5199,37 @@ func _finish_match(match_winner_id: int, reason_identifier: String, reason: Stri
 func _advance_turn_index() -> void:
 	if players.is_empty():
 		return
+	var previous_index := active_player_index
 	for offset: int in range(1, players.size() + 1):
 		var candidate: int = (active_player_index + offset) % players.size()
 		if bool(players[candidate].get("alive", false)):
 			active_player_index = candidate
+			if candidate <= previous_index:
+				_finish_round()
 			return
+
+
+func _finish_round() -> void:
+	var alive := _alive_player_ids()
+	var before_damage: Array[Dictionary] = []
+	if alive.size() > 1:
+		for player_id: int in alive:
+			var debt := int(players[player_id].get("shengyue_debt", 0))
+			if debt > 0:
+				if before_damage.is_empty():
+					before_damage = _capture_tiebreak_snapshot(alive)
+				players[player_id].erase("shengyue_debt")
+				_deal_damage(player_id, debt, "true", -1, false)
+				_emit("event_resolved", {"player_id": player_id, "event_id": "shengyue_wizard", "amount": debt, "message": "【盛跃术士】%s 结算%d点真实伤害。" % [String(players[player_id]["name"]), debt]})
+	if not before_damage.is_empty():
+		_settle_eliminations(before_damage)
+		if finished:
+			return
+	var previous_pressure := _duel_pressure_bonus()
+	completed_rounds += 1
+	var current_pressure := _duel_pressure_bonus()
+	if current_pressure != previous_pressure:
+		_emit("duel_pressure_changed", {"round": completed_rounds + 1, "single_target_damage_bonus": current_pressure, "message": "决胜阶段：单体牌与技能伤害 +%d。" % current_pressure})
 
 
 func _skill_definition(player_id: int, skill_id: String) -> Dictionary:
@@ -4645,6 +5299,8 @@ func _skill_definition(player_id: int, skill_id: String) -> Dictionary:
 		if revised_skill_id == "na1_foresight":
 			# Foresight resolves during the draw phase, not as the retired free active.
 			return {}
+		if revised_skill_id == "signal_frequency":
+			return {"id": skill_id, "name": "制频", "category": "skill", "target": "self", "range": 0, "cost": {"stamina": 0, "mana": 0}, "effects": []}
 		if revised_skill_id == "shya_break_flash":
 			return {}
 		if revised_skill_id == "ginger_waist":

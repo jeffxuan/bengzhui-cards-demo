@@ -5301,6 +5301,16 @@ func _skill_definition(player_id: int, skill_id: String) -> Dictionary:
 			return {}
 		if revised_skill_id == "signal_frequency":
 			return {"id": skill_id, "name": "制频", "category": "skill", "target": "self", "range": 0, "cost": {"stamina": 0, "mana": 0}, "effects": []}
+		if revised_skill_id == "aegis_guard":
+			var aegis_guard := revised_skill.duplicate(true)
+			aegis_guard["id"] = skill_id
+			aegis_guard["revised_skill_id"] = revised_skill_id
+			aegis_guard["category"] = "skill"
+			aegis_guard["target"] = "alive"
+			aegis_guard["range"] = 2
+			aegis_guard["cost"] = {"stamina": 0, "mana": 1}
+			aegis_guard["effects"] = [{"op": "guard_next_damage"}]
+			return aegis_guard
 		if revised_skill_id == "shya_break_flash":
 			return {}
 		if revised_skill_id == "ginger_waist":

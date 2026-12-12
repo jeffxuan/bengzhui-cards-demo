@@ -495,8 +495,8 @@ func _color_for_suit(suit: String) -> String:
 func _validate() -> void:
 	if cards.size() != 80:
 		validation_errors.append("Expected 80 cards, found %d." % cards.size())
-	if characters.size() != 8:
-		validation_errors.append("Expected 8 characters, found %d." % characters.size())
+	if characters.size() != 9:
+		validation_errors.append("Expected 9 characters, found %d." % characters.size())
 	if events.size() != 16:
 		validation_errors.append("Expected 16 events, found %d." % events.size())
 	if statuses.size() != 6:

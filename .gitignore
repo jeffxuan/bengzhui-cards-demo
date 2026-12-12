@@ -4,4 +4,6 @@
 export/
 qa/screenshots/
 docs/source/
+experiments/*
+!experiments/.gdignore
 *.tmp

@@ -9,7 +9,8 @@ const DEFAULT_SETTINGS: Dictionary = {
 	"master_volume": 0.8,
 	"text_scale": 1.0,
 	"reduced_motion": false,
-	"tutorial_seen": false
+	"tutorial_seen": false,
+	"language": "zh_CN"
 }
 
 
@@ -80,9 +81,26 @@ static func rebuild_match(match_state_script: Script, rules: Dictionary, catalog
 		roster.append(String(item))
 	var state: RefCounted = match_state_script.new(rules, catalog, roster, int(replay.get("seed", 114))) as RefCounted
 	for command_value: Variant in commands_value as Array:
-		if not command_value is Dictionary or not bool(state.call("submit_command", command_value as Dictionary)):
+		if not command_value is Dictionary or not bool(state.call("submit_command", _restore_command_integers(command_value))):
 			return {"ok": false, "error": "存档中的命令无法重放，原文件未修改。"}
 	return {"ok": true, "state": state}
+
+
+static func _restore_command_integers(value: Variant) -> Variant:
+	# Godot's JSON decoder reads numbers as floats, while legal commands use integer fields.
+	if value is float and absf(value) <= 9007199254740991.0 and value == floorf(value):
+		return int(value)
+	if value is Array:
+		var items: Array = []
+		for item: Variant in value:
+			items.append(_restore_command_integers(item))
+		return items
+	if value is Dictionary:
+		var fields: Dictionary = {}
+		for key: Variant in value:
+			fields[key] = _restore_command_integers(value[key])
+		return fields
+	return value
 
 
 static func _sanitize_settings(settings: Dictionary) -> Dictionary:
@@ -91,6 +109,7 @@ static func _sanitize_settings(settings: Dictionary) -> Dictionary:
 	sanitized["text_scale"] = clampf(float(settings.get("text_scale", 1.0)), 0.85, 1.35)
 	sanitized["reduced_motion"] = bool(settings.get("reduced_motion", false))
 	sanitized["tutorial_seen"] = bool(settings.get("tutorial_seen", false))
+	sanitized["language"] = "en" if settings.get("language", "zh_CN") == "en" else "zh_CN"
 	return sanitized
 
 
@@ -98,7 +117,8 @@ static func _settings_types_are_valid(settings: Dictionary) -> bool:
 	return _is_number(settings.get("master_volume")) \
 		and _is_number(settings.get("text_scale")) \
 		and settings.get("reduced_motion") is bool \
-		and settings.get("tutorial_seen") is bool
+		and settings.get("tutorial_seen") is bool \
+		and (not settings.has("language") or settings.get("language") is String)
 
 
 static func _is_number(value: Variant) -> bool:

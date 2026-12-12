@@ -4,6 +4,8 @@ const ContentCatalogScript = preload("res://scripts/core/content_catalog.gd")
 const AIControllerScript = preload("res://scripts/core/ai_controller.gd")
 const MatchCommandScript = preload("res://scripts/core/match_command.gd")
 const MatchStateScript = preload("res://scripts/core/match_state.gd")
+const EventDeckScript = preload("res://scripts/core/event_deck.gd")
+const SaveServiceScript = preload("res://scripts/core/save_service.gd")
 
 var failures: Array[String] = []
 var rules: Dictionary
@@ -14,6 +16,11 @@ func _init() -> void:
 	rules = JSON.parse_string(FileAccess.get_file_as_string("res://rules/match_rules.json")) as Dictionary
 	catalog = ContentCatalogScript.new()
 	_test_content_contract()
+	_test_revised_events()
+	_test_terrain_events()
+	_test_recovery_events()
+	_test_delayed_events()
+	_test_frenzied_warlock_and_guitar_analysis()
 	_test_profession_switch_and_opening_draw()
 	_test_turn_resources_and_free_character_skills()
 	_test_revised_skill_usage_limits()
@@ -30,7 +37,10 @@ func _init() -> void:
 	_test_discard_phase_and_replay_continuation()
 	_test_no_action_points_and_round_pressure()
 	_test_targeting_and_public_history()
+	_test_displacement_preview()
 	_test_purchased_cards_persist()
+	_test_na1_purchased_card_bonuses()
+	_test_na1_endless()
 	_test_thunderstorm_skill_discard()
 	_test_dead_q_skips_end_turn_thunder_guard()
 	_test_endgame_barrier_and_durability()
@@ -40,11 +50,14 @@ func _init() -> void:
 	_test_maddy_reclaim_rules()
 	_test_na1_gold_passive()
 	_test_signal_limit_and_q_end_turn_guard()
+	_test_signal_frequency_flow()
+	_test_signal_frequency_endgame()
+	_test_q_thunder_guard_end_turn_continuation()
 	_test_signal_collapsed_area_passive()
 	_test_revised_decks_and_equipment_installation()
 	_test_profession_attack_ranges()
 	if failures.is_empty():
-		print("RULE_TESTS_OK: v10 revised skills, no action points, durability, suits/ranks, responses, and continuations passed.")
+		print("RULE_TESTS_OK: revised skills, no action points, durability, suits/ranks, responses, and continuations passed.")
 		quit(0)
 		return
 	for failure: String in failures:
@@ -72,7 +85,9 @@ func _test_content_contract() -> void:
 		if String(entry.get("kind", "")) == "staged_card":
 			provisional_ids.append(String(entry.get("id", "")))
 	_expect(provisional_ids.is_empty(), "All staged cards must be fully mapped before the complete-card baseline is accepted.")
-	_expect((catalog.get("staged_characters") as Array).size() == 8, "新版首发角色暂存清单应包含8名角色。")
+	_expect((catalog.get("staged_characters") as Array).size() == 9, "新版首发角色暂存清单应包含9名角色。")
+	var aegis_staged: Dictionary = catalog.call("staged_character", "aegis") as Dictionary
+	_expect((aegis_staged.get("professions", []) as Array).has("guardian") and int(aegis_staged.get("health", 0)) == 9, "Aegis must expose the guardian profession and frontline health.")
 	var q_staged: Dictionary = catalog.call("staged_character", "q") as Dictionary
 	_expect((q_staged.get("professions", []) as Array).size() == 2, "Q must expose both revised professions.")
 	var q_skill: Dictionary = catalog.call("staged_skill", "q", "q_thunderstorm") as Dictionary
@@ -103,10 +118,10 @@ func _test_content_contract() -> void:
 	var shooter_pool: Array = catalog.call("staged_draw_pool_for_profession", "shooter") as Array
 	_expect(shooter_pool.has("slash_new#001") and shooter_pool.has("sniper_new#001"), "Profession draw pool must include common and current-profession cards.")
 	_expect(not shooter_pool.has("berserker_blow_new#001"), "Profession draw pool must exclude other professions.")
-	_expect(int(rules.get("version", 0)) == 10, "Rules must be v10.")
+	_expect(int(rules.get("version", 0)) == 20, "Rules must be v20.")
 	_expect(not rules.has("round_limit"), "Round limit must be removed.")
-	_expect(not rules.has("promoted_staged_cards"), "v10 must not retain a partial revised-card promotion list.")
-	_expect(not rules.has("action_points"), "v10 must not retain the retired action-point setting.")
+	_expect(not rules.has("promoted_staged_cards"), "v11 must not retain a partial revised-card promotion list.")
+	_expect(not rules.has("action_points"), "v11 must not retain the retired action-point setting.")
 	var armor_break_definition: Dictionary = catalog.call("resolve_card", "armor_break_new#001") as Dictionary
 	_expect(String(armor_break_definition.get("target", "")) == "enemy" and int(armor_break_definition.get("range", 0)) == 1, "Armor Break must use an adjacent enemy target.")
 	var weapon_definition: Dictionary = catalog.call("resolve_card", "crowbar_new#001") as Dictionary
@@ -127,6 +142,323 @@ func _test_content_contract() -> void:
 		var card: Dictionary = card_value as Dictionary
 		if String(card.get("category", "")) == "response":
 			_expect(["heavenly_sense", "shrug_off"].has(String(card.get("id", ""))), "Only two response cards may remain.")
+
+
+func _test_revised_events() -> void:
+	var live_events: Array[Dictionary] = catalog.get("events")
+	var live_by_id: Dictionary = {}
+	for event: Dictionary in live_events:
+		live_by_id[event["id"]] = event
+	_expect(live_events.size() == 16, "Revised events replace legacy slots without growing the deck.")
+	for event_id: String in ["orange_yogurt_rice", "guitar_analysis_one", "surge_market", "pilot", "map_master"]:
+		_expect(not live_by_id.has(event_id) and live_by_id.has(event_id + "_new"), "The active deck must use the revised event ID: " + event_id)
+	var deck := EventDeckScript.new(live_events, 1)
+	var drawn_ids: Dictionary = {}
+	for index: int in live_events.size():
+		var drawn_id: String = deck.draw()["id"]
+		_expect(not drawn_ids.has(drawn_id), "No event should repeat before the deck is exhausted.")
+		drawn_ids[drawn_id] = true
+	_expect(deck.remaining_count() == 0 and deck.discard_count() == 16, "Drawing places every event into the discard pile.")
+	_expect(drawn_ids.has(deck.draw()["id"]) and deck.discard_count() == 1 and deck.remaining_count() == 15, "The next draw must reshuffle the exhausted deck.")
+
+	var state := _state(["ginger", "q", "maddy", "signal"], 241)
+	state.event_deck = EventDeckScript.new([live_by_id["orange_yogurt_rice_new"]], 17)
+	state.players[0]["health"] = int(state.players[0]["max_health"]) - 1
+	state.players[0]["stamina"] = 1
+	state.players[0]["mana"] = 0
+	state.call("_draw_event", 0)
+	_expect(state.players[0]["health"] == state.players[0]["max_health"] and state.players[0]["stamina"] == 2 and state.players[0]["mana"] == 1, "Orange and Yogurt Rice immediately restores all three resources.")
+	state.event_deck = EventDeckScript.new([live_by_id["guitar_analysis_one_new"]], 17)
+	state.call("_draw_event", 0)
+	state.players[1]["armor"] = 1
+	var target_health := int(state.players[1]["health"])
+	_expect(int(state.call("_deal_damage", 1, 1, "normal", 0, false)) == 0, "A fully blocked hit does not activate Guitar's first-damage bonus.")
+	_expect(int(state.call("_deal_damage", 1, 1, "normal", 0, false)) == 2, "The first damaging hit gets exactly one bonus damage.")
+	_expect(int(state.call("_deal_damage", 1, 1, "normal", 0, false)) == 1 and int(state.players[1]["health"]) == target_health - 3, "The bonus expires after the first damaging hit.")
+	state.call("_draw_event", 0)
+	state.call("_begin_turn")
+	_expect(not (state.players[0]["flags"] as Dictionary).has("guitar_first_damage_ready"), "An unused first-damage bonus expires at the owner's next turn.")
+
+	var market_event: Dictionary = live_by_id["surge_market_new"]
+	state.players[0]["hand"] = []
+	state.event_deck = EventDeckScript.new([market_event], 17)
+	var starting_coins := int(state.players[0]["coins"])
+	state.call("_draw_event", 0)
+	_expect(state.pending_skill_choice.is_empty() and int(state.players[0]["coins"]) == starting_coins, "Surge Market skips automatically without cards.")
+
+	# Use a fresh match and actual movement so the paused market trade can be reconstructed by replay.
+	var market_seed := 0
+	for seed_value: int in range(1, 256):
+		if EventDeckScript.new(live_events, seed_value + 17).draw()["id"] == "surge_market_new":
+			market_seed = seed_value
+			break
+	_expect(market_seed > 0, "Find a deterministic Surge Market opening seed.")
+	var fixture_rules := rules.duplicate(true)
+	fixture_rules["event_tiles"] = [[3, 2]]
+	var trade := MatchStateScript.new(fixture_rules, catalog, ["ginger", "q", "maddy", "signal"], market_seed)
+	_expect(trade.submit_command(MatchCommandScript.make(MatchCommandScript.MOVE, 0, {"path": [[3, 2]]})), "Entering a fresh event tile must draw Surge Market.")
+	_expect(trade.pending_skill_choice.get("kind") == "surge_market_count", "Surge Market offers the discard quantity after entering the tile.")
+	var ai := AIControllerScript.new()
+	var ai_choice: Dictionary = ai.call("choose_command", trade, 0)
+	_expect(trade.legal_commands(0).has(ai_choice), "AI must choose a legal market quantity.")
+	_expect(not _submit_current_choice(trade, 0, 100), "A quantity beyond the available hand is illegal.")
+	_expect(_submit_current_choice(trade, 0, 2), "The player may trade any legal number of normal hand cards.")
+	var loaded := SaveServiceScript.rebuild_match(MatchStateScript, fixture_rules, catalog, trade.replay_document())
+	_expect(bool(loaded.get("ok", false)), "Save/load must restore the pending Surge Market discard.")
+	if bool(loaded.get("ok", false)):
+		var restored: RefCounted = loaded["state"]
+		_expect(restored.call("deterministic_snapshot") == trade.deterministic_snapshot(), "Replay reproduces the draw pile and the suspended discard.")
+		var trade_discard: Dictionary = ai.call("choose_command", trade, 0)
+		_expect(trade.submit_command(trade_discard) and bool(restored.call("submit_command", trade_discard)), "AI can choose two exact cards and resume both versions.")
+		_expect(int(trade.players[0]["coins"]) == 2 and trade.pending_discard.is_empty(), "Gold is awarded only after successfully discarding the selected cards.")
+		_expect(restored.call("deterministic_snapshot") == trade.deterministic_snapshot(), "Resumed market trades produce the same state.")
+
+	var hat := _state(["ginger", "q", "maddy", "signal"], 242)
+	hat.call("_equip", 0, "explorer_hat_new#001")
+	hat.players[0]["hand"] = ["slash_new#001"]
+	hat.event_deck = EventDeckScript.new([market_event], 17)
+	hat.call("_draw_event", 0)
+	_expect((hat.event_deck.call("snapshot")["discard"] as Array).size() == 1 and hat.queued_event_steps.size() == 1, "Explorer Hat waits while the first event's choice is pending.")
+	_expect(_submit_current_choice(hat, 0, 1), "The first event can request a trade.")
+	_expect(not hat.pending_discard.is_empty() and hat.queued_event_steps.size() == 1, "The bonus waits for the discard continuation too.")
+	var discard_command: Dictionary = ai.call("choose_command", hat, 0)
+	_expect(bool(hat.call("submit_command", discard_command)) and hat.queued_event_steps.is_empty(), "Completing the first trade resolves the single bonus event.")
+	var market_draws := 0
+	for event: Dictionary in hat.event_history:
+		if event["type"] == "event_drawn" and event["payload"].get("event_id") == "surge_market_new":
+			market_draws += 1
+	_expect(market_draws == 2, "Explorer Hat draws exactly one bonus without recursion.")
+
+
+func _test_terrain_events() -> void:
+	var live_events: Array[Dictionary] = catalog.get("events")
+	var pilot: Dictionary
+	var map_master: Dictionary
+	for event: Dictionary in live_events:
+		if event["id"] == "pilot_new":
+			pilot = event
+		elif event["id"] == "map_master_new":
+			map_master = event
+	var state := _state(["ginger", "q", "maddy", "signal"], 243)
+	state.players[0]["position"] = Vector2i(5, 7)
+	state.players[1]["position"] = Vector2i(5, 6)
+	state.trap_tiles.assign([Vector2i(6, 7), Vector2i(9, 7)])
+	state.event_deck = EventDeckScript.new([map_master], 17)
+	state.call("_draw_event", 0)
+	_expect(bool(state.call("is_mapped_trap", 0, Vector2i(6, 7))), "Cartographer covers traps within three squares.")
+	_expect(not bool(state.call("is_mapped_trap", 0, Vector2i(9, 7))) and not bool(state.call("is_mapped_trap", 1, Vector2i(6, 7))), "Distant traps and other players are unaffected.")
+	var health_before := int(state.players[0]["health"])
+	state.event_deck = EventDeckScript.new([pilot], 17)
+	state.call("_draw_event", 0)
+	var paths: Dictionary = state.pending_skill_choice.get("paths", {})
+	_expect(paths.has("7:9") and not paths.has("5:6") and not paths.has("8:7"), "Pilot reaches the 5x5 corners, with occupied and out-of-area destinations rejected.")
+	_expect((paths.get("7:9", []) as Array).size() == 4, "A 5x5 corner uses a four-step orthogonal path.")
+	var ai := AIControllerScript.new()
+	_expect(state.call("legal_commands", 0).has(ai.call("choose_command", state, 0)), "AI must choose a legal flight or skip.")
+	_expect(not _submit_current_choice(state, 0, "8:7"), "The engine rejects a requested landing outside the 5x5 area.")
+	_expect(_submit_current_choice(state, 0, "6:7"), "Pilot must accept the chosen path.")
+	_expect(state.players[0]["position"] == Vector2i(6, 7) and int(state.players[0]["health"]) == health_before, "The mapped trap deals no damage while moving.")
+	_expect(int(state.players[0]["moves_remaining"]) == 1, "Pilot preserves the normal move allowance.")
+	state.call("_draw_event", 0)
+	_expect(_submit_current_choice(state, 0, "skip") and state.players[0]["position"] == Vector2i(6, 7), "The player can skip a Pilot move.")
+	state.players[0]["position"] = Vector2i(0, 0)
+	state.players[1]["position"] = Vector2i(0, 1)
+	state.players[2]["position"] = Vector2i(1, 0)
+	state.call("_draw_event", 0)
+	_expect(state.pending_skill_choice.is_empty(), "Pilot advances immediately when the player is surrounded.")
+
+	var flight_seed := 0
+	for seed_value: int in range(1, 256):
+		if EventDeckScript.new(live_events, seed_value + 17).draw()["id"] == "pilot_new":
+			flight_seed = seed_value
+			break
+	_expect(flight_seed > 0, "Find a deterministic Pilot opening seed.")
+	var fixture_rules := rules.duplicate(true)
+	fixture_rules["event_tiles"] = [[3, 2]]
+	var flight := MatchStateScript.new(fixture_rules, catalog, ["ginger", "q", "maddy", "signal"], flight_seed)
+	_expect(flight.submit_command(MatchCommandScript.make(MatchCommandScript.MOVE, 0, {"path": [[3, 2]]})), "Landing on an event tile opens Pilot even after using the normal move.")
+	var saved := SaveServiceScript.rebuild_match(MatchStateScript, fixture_rules, catalog, flight.replay_document())
+	_expect(bool(saved.get("ok", false)), "Saved events can restore the outstanding Pilot move.")
+	if bool(saved.get("ok", false)):
+		var restored: RefCounted = saved["state"]
+		_expect(restored.call("deterministic_snapshot") == flight.deterministic_snapshot(), "Replay restores the same Pilot paths and event order.")
+		_expect(_submit_current_choice(restored, 0, "5:4") and _submit_current_choice(flight, 0, "5:4"), "The restored flight can reach a 5x5 corner.")
+		_expect(restored.call("deterministic_snapshot") == flight.deterministic_snapshot() and int(flight.players[0]["moves_remaining"]) == 0, "Pilot grants a single flight without granting an extra normal move.")
+
+
+func _test_recovery_events() -> void:
+	var live_events: Array[Dictionary] = catalog.get("events")
+	var cult: Dictionary = {}
+	var analysis: Dictionary = {}
+	for event: Dictionary in live_events:
+		if event["id"] == "madmen_cult_new":
+			cult = event
+		elif event["id"] == "guitar_analysis_two_new":
+			analysis = event
+	_expect(not cult.is_empty() and not analysis.is_empty(), "Both revised recovery events must be in the live deck.")
+	var ritual := _state(["ginger", "q", "maddy", "signal"], 244)
+	ritual.event_deck = EventDeckScript.new([cult], 17)
+	ritual.players[0]["health"] = 5
+	ritual.players[0]["stamina"] = 2
+	ritual.players[0]["mana"] = 0
+	ritual.call("_draw_event", 0)
+	_expect(ritual.players[0]["stamina"] == 1 and ritual.players[0]["mana"] == 0 and ritual.players[0]["health"] == 5, "Cult subtracts both resources down to zero without giving healing.")
+	_expect(ritual.pending_event.is_empty() and ritual.pending_skill_choice.is_empty(), "The Cult resolves immediately.")
+	var maximum := int(ritual.players[0]["max_health"])
+	ritual.call("_equip", 0, "ritual_dagger_new#001")
+	ritual.call("_draw_event", 0)
+	_expect(ritual.players[0]["max_health"] == maximum + 1 and ritual.players[0]["health"] == 6 and ritual.players[0]["stamina"] == 1, "Ritual Dagger replaces the resource loss with maximum Health and healing.")
+
+	var state := _state(["ginger", "q", "maddy", "signal"], 245)
+	state.event_deck = EventDeckScript.new([analysis], 17)
+	state.players[0]["hand"] = []
+	state.players[0]["stamina"] = 0
+	state.players[0]["mana"] = 0
+	state.players[0]["health"] = 4
+	state.players[1]["hand"] = ["slash_new#001"]
+	state.call("_equip", 1, "sleeve_arrow_new#001")
+	state.call("_draw_event", 0)
+	var ai := AIControllerScript.new()
+	_expect((state.call("legal_commands", 0) as Array).size() == 6, "Four recovery cards offer six distinct pairs.")
+	_expect(state.call("legal_commands", 0).has(ai.call("choose_command", state, 0)), "The AI chooses a legal recovery pair.")
+	_expect(not _submit_current_choice(state, 0, "feast_new#001|feast_new#001"), "A duplicate card cannot be selected.")
+	_expect(_submit_current_choice(state, 0, "holy_spring_guardian_new#001|feast_new#001"), "The user can play Holy Spring and Feast with zero resources and no hand cards.")
+	_expect(state.players[0]["mana"] == 1 and state.players[0]["health"] == 5 and state.pending_skill_choice.get("kind") == "sleeve_arrow_card", "Holy Spring resolves and pauses on the healing equipment reaction.")
+	_expect(state.queued_event_steps.size() == 1 and _submit_current_choice(state, 1, "slash_new#001"), "Feast waits while the reaction is selected.")
+	_expect(_submit_current_choice(state, 1, 0), "The sleeve arrow can target the recovered player.")
+	_expect(state.players[0]["health"] == 6 and state.players[0]["stamina"] == 0 and state.queued_event_steps.is_empty(), "After the reaction's damage, Feast heals two without charging stamina.")
+	_expect((state.players[0]["hand"] as Array).is_empty() and (state.players[0]["discard"] as Array).is_empty(), "The free recovery actions create no physical card copies.")
+
+
+func _test_delayed_events() -> void:
+	var live_events: Array[Dictionary] = catalog.get("events")
+	var remnants: Dictionary = {}
+	var shengyue_seed := 0
+	for event: Dictionary in live_events:
+		if event["id"] == "revolutionary_remnants_new":
+			remnants = event
+	for candidate_seed: int in range(1, 256):
+		if EventDeckScript.new(live_events, candidate_seed + 17).draw()["id"] == "shengyue_wizard":
+			shengyue_seed = candidate_seed
+			break
+	_expect(not remnants.is_empty() and shengyue_seed > 0, "Both delayed events must appear in the live deck.")
+	var fixture_rules := rules.duplicate(true)
+	fixture_rules["trap_tiles"] = [[3, 2]]
+	fixture_rules["event_tiles"] = [[4, 2]]
+	fixture_rules["wealth_tiles"] = []
+	var state := MatchStateScript.new(fixture_rules, catalog, ["ginger", "q", "maddy", "signal"], shengyue_seed)
+	var baseline_health := int(state.players[0]["health"])
+	var walk := MatchCommandScript.make(MatchCommandScript.MOVE, 0, {"path": [[3, 2], [4, 2]]})
+	_expect(state.submit_command(walk) and state.players[0]["health"] == baseline_health, "Shengyue restores the Health lost to the trap before reaching the event.")
+	_expect(state.players[0].get("shengyue_debt") == 1, "Only Health actually restored becomes debt.")
+	var loaded := SaveServiceScript.rebuild_match(MatchStateScript, fixture_rules, catalog, state.replay_document())
+	_expect(bool(loaded.get("ok")) and (loaded["state"] as RefCounted).call("deterministic_snapshot") == state.deterministic_snapshot(), "Replay restores the outstanding round-end debt.")
+	state.players[0]["hand"] = []
+	_expect(state.submit_command(MatchCommandScript.make(MatchCommandScript.END_TURN, 0)) and state.players[0]["health"] == baseline_health, "Ending the recipient's own turn leaves the scheduled debt in place.")
+	state.active_player_index = 3
+	state.players[0]["armor"] = 2
+	state.call("_finish_end_turn", 3)
+	_expect(state.completed_rounds == 1 and state.players[0]["health"] == baseline_health - 1 and state.players[0]["armor"] == 2, "Wrapping seats pays the debt once as true damage before starting the next round.")
+	_expect(not state.players[0].has("shengyue_debt"), "Paid debt cannot trigger in later rounds.")
+
+	var wipe := _state(["ginger", "q", "maddy", "signal"], 246)
+	for player_id: int in wipe.players.size():
+		wipe.players[player_id]["health"] = 1
+		wipe.players[player_id]["shengyue_debt"] = 1
+	wipe.active_player_index = 3
+	wipe.call("_finish_end_turn", 3)
+	_expect(wipe.finished and wipe.win_reason_id == "simultaneous_wipe", "Lethal debts from one round settle all casualties before deciding victory.")
+
+	var scheduled := _state(["ginger", "q", "maddy", "signal"], 247)
+	var base_stamina := int(scheduled.players[0]["max_stamina"])
+	scheduled.event_deck = EventDeckScript.new([remnants], 17)
+	scheduled.call("_draw_event", 0)
+	_expect(scheduled.players[0].get("remnants_next_turn") == true and not scheduled.players[0]["statuses"].has("hidden"), "Remnants is scheduled without instantly granting Hidden.")
+	scheduled.call("_finish_end_turn", 0)
+	_expect(int(scheduled.players[0]["max_stamina"]) == base_stamina and scheduled.players[0].get("remnants_next_turn") == true, "Remnants remains pending through the current turn.")
+	scheduled.active_player_index = 3
+	scheduled.call("_finish_end_turn", 3)
+	_expect(int(scheduled.players[0]["statuses"].get("hidden", 0)) == 1 and int(scheduled.players[0]["stamina"]) == base_stamina + 1 and int(scheduled.players[0]["max_stamina"]) == base_stamina + 1, "Remnants grants Hidden, bonus Stamina, and a temporary cap at the next turn start.")
+	scheduled.call("_finish_end_turn", 0)
+	_expect(scheduled.players[0]["stamina"] == 0 and int(scheduled.players[0]["max_stamina"]) == base_stamina and not scheduled.players[0].has("remnants_next_turn"), "Remnants restores the normal cap after the boosted turn.")
+
+
+func _test_frenzied_warlock_and_guitar_analysis() -> void:
+	var live_events: Array[Dictionary] = catalog.get("events")
+	var live_by_id: Dictionary = {}
+	for event: Dictionary in live_events:
+		live_by_id[event["id"]] = event
+
+	var warlock := _state(["ginger", "q", "maddy", "signal"], 248)
+	warlock.event_deck = EventDeckScript.new([live_by_id["berserker_wizard"]], 17)
+	warlock.players[0]["hand"] = ["slash_new#001", "soul_drain_new#001", "soul_drain_new#001", "momentum_new#001"]
+	warlock.players[0]["stamina"] = 0
+	warlock.call("_draw_event", 0)
+	_expect(warlock.pending_skill_choice.get("options") == [0, 2, 3], "Frenzied Warlock offers an opt-out and all legal quantities starting at two.")
+	_expect(not _submit_current_choice(warlock, 0, 1), "The event rejects a quantity of one.")
+	_expect(_submit_current_choice(warlock, 0, 2), "The player may accept and select two Strange cards.")
+	var request: Dictionary = warlock.pending_discard
+	var invalid := MatchCommandScript.make(MatchCommandScript.DISCARD_CARDS, 0, {"request_id": request["request_id"], "card_ids": ["slash_new#001", "soul_drain_new#001"]})
+	_expect(not bool(warlock.call("submit_command", invalid)), "The event rejects a forged discard containing an attack.")
+	var ai := AIControllerScript.new()
+	var ai_discard: Dictionary = ai.call("choose_command", warlock, 0)
+	_expect(bool(warlock.call("submit_command", ai_discard)) and warlock.players[0]["stamina"] == 2, "The AI submits only eligible cards and restores the right amount of Stamina.")
+	_expect((warlock.players[0]["hand"] as Array).has("slash_new#001"), "An ineligible card stays in hand.")
+	var limit := int(warlock.players[0]["max_stamina"])
+	warlock.call("_draw_event", 0)
+	_expect(warlock.pending_skill_choice.is_empty() and warlock.players[0]["max_stamina"] == limit - 1, "Fewer than two eligible cards trigger the maximum Stamina penalty immediately.")
+	warlock.players[0]["hand"] = ["soul_drain_new#001", "soul_drain_new#001"]
+	warlock.call("_draw_event", 0)
+	_expect(_submit_current_choice(warlock, 0, 0) and warlock.players[0]["max_stamina"] == limit - 2, "Declining the offer charges the maximum Stamina penalty.")
+
+	var fixture_rules := rules.duplicate(true)
+	fixture_rules["event_tiles"] = [[3, 2]]
+	var found_trade := false
+	for candidate_seed: int in range(1, 128):
+		if EventDeckScript.new(live_events, candidate_seed + 17).draw()["id"] != "berserker_wizard":
+			continue
+		var trade := MatchStateScript.new(fixture_rules, catalog, ["ginger", "q", "maddy", "signal"], candidate_seed)
+		trade.submit_command(MatchCommandScript.make(MatchCommandScript.MOVE, 0, {"path": [[3, 2]]}))
+		if trade.pending_skill_choice.get("kind") != "berserker_wizard_count":
+			continue
+		found_trade = true
+		_expect(_submit_current_choice(trade, 0, 2), "Movement can trigger a two-card Warlock trade.")
+		var replay: Dictionary = JSON.parse_string(JSON.stringify(trade.replay_document()))
+		var loaded := SaveServiceScript.rebuild_match(MatchStateScript, fixture_rules, catalog, replay)
+		_expect(bool(loaded.get("ok")), "A serialized match restores the outstanding Warlock discard.")
+		if bool(loaded.get("ok")):
+			var restored: RefCounted = loaded["state"]
+			var discard: Dictionary = ai.call("choose_command", trade, 0)
+			_expect(restored.call("deterministic_snapshot") == trade.deterministic_snapshot(), "The restored trade preserves the allowed cards.")
+			_expect(bool(restored.call("submit_command", discard)) and trade.submit_command(discard) and restored.call("deterministic_snapshot") == trade.deterministic_snapshot(), "The same discard settles both matches identically.")
+		break
+	_expect(found_trade, "The replay fixture must find a two-card Warlock trade.")
+
+	var zc := _state(["zc", "q", "ginger", "signal"], 249)
+	zc.event_deck = EventDeckScript.new([live_by_id["berserker_wizard"]], 17)
+	var hand_count := (zc.players[0]["hand"] as Array).size()
+	limit = int(zc.players[0]["max_stamina"])
+	zc.call("_draw_event", 0)
+	_expect((zc.players[0]["hand"] as Array).size() == hand_count + 3 and zc.players[0]["max_stamina"] == limit and zc.pending_skill_choice.is_empty(), "Z&C gets only the three-card branch.")
+
+	var guitar := _state(["signal", "q", "maddy", "ginger"], 250)
+	guitar.players[0]["hand"] = ["slash_new#001"]
+	guitar.players[0]["stamina"] = 2
+	guitar.players[1]["hand"] = []
+	guitar.players[1]["armor"] = 2
+	guitar.players[1]["position"] = Vector2i(12, 12)
+	guitar.call("_equip", 1, "thorn_armor_new#001")
+	var health_before := int(guitar.players[1]["health"])
+	var source_health_before := int(guitar.players[0]["health"])
+	_expect(_find_command(guitar, MatchCommandScript.PLAY_CARD, "slash_new#001").is_empty(), "Slash cannot attack a distant opponent before the event.")
+	guitar.event_deck = EventDeckScript.new([live_by_id["guitar_analysis_three_new"]], 17)
+	guitar.call("_draw_event", 0)
+	var attack := MatchCommandScript.make(MatchCommandScript.PLAY_CARD, 0, {"card_id": "slash_new#001", "target_id": 1})
+	_expect(bool(guitar.call("submit_command", attack)), "The event makes distant opponents legal attack targets.")
+	_expect(guitar.players[1]["health"] == health_before - 1 and guitar.players[1]["armor"] == 2, "The attack bypasses Armor without consuming it.")
+	_expect(guitar.players[0]["health"] == source_health_before, "The attacked player's armor equipment cannot retaliate.")
+	guitar.active_player_index = 1
+	_expect(int(guitar.call("_deal_damage", 1, 1, "normal", 0, true)) == 0 and guitar.players[1]["armor"] == 1, "The event bonus cannot apply outside the recipient's turn.")
 
 
 func _test_profession_switch_and_opening_draw() -> void:
@@ -158,6 +490,11 @@ func _test_profession_switch_and_opening_draw() -> void:
 	var ginger_state: RefCounted = MatchStateScript.new(rules, catalog, ["ginger", "q", "maddy", "signal"], 101)
 	var ginger: Dictionary = ginger_state.call("player", 0) as Dictionary
 	_expect((ginger.get("professions", []) as Array).size() == 1, "Ginger must remain single-profession.")
+	_expect(not bool(ginger_state.get("profession_choice_pending")) and (ginger.get("hand", []) as Array).size() == 7, "Single-profession Ginger must automatically keep her class and draw three cards on round one.")
+	for ginger_command: Dictionary in ginger_state.call("legal_commands", 0) as Array[Dictionary]:
+		_expect(String(ginger_command.get("type", "")) != MatchCommandScript.SWITCH_PROFESSION, "Ginger must not receive a meaningless profession command.")
+	var zc_state: RefCounted = MatchStateScript.new(rules, catalog, ["zc", "q", "maddy", "signal"], 102)
+	_expect(int(zc_state.players[0].get("armor", -1)) == 1, "Z&C must start with one balance armor.")
 
 
 func _test_turn_resources_and_free_character_skills() -> void:
@@ -247,6 +584,7 @@ func _test_revised_skill_usage_limits() -> void:
 
 func _test_k_brain_and_ginger_waist() -> void:
 	var k_state: RefCounted = _state(["k", "ginger", "maddy", "signal"], 118)
+	_expect(int(k_state.players[0].get("armor", -1)) == 1 and int(k_state.players[1].get("armor", -1)) == 0, "K must start with one balance armor while other characters keep their usual armor.")
 	var k: Dictionary = k_state.call("player", 0) as Dictionary
 	k["hand"] = ["rally_new#001"]
 	k["discard"] = ["slash_new#001"]
@@ -271,6 +609,7 @@ func _test_k_brain_and_ginger_waist() -> void:
 	var enemy_before := int((k_state.call("player", 1) as Dictionary).get("health", 0))
 	_expect(int(k_state.call("_deal_damage", 1, 5, "true", 0, false)) == 0, "K Brain must reduce every K-attributed damage instance to zero.")
 	_expect(int((k_state.call("player", 1) as Dictionary).get("health", 0)) == enemy_before, "K Brain damage prevention must leave the target's health unchanged.")
+	_expect(float((AIControllerScript.new() as RefCounted).call("_score_definition", k_state, 0, {"card_id": "slash_new#001", "target_id": 1}, true, "control")) < 0.0, "AI must not favor attacks while K Brain prevents damage.")
 	var snapshot: Dictionary = k_state.call("deterministic_snapshot") as Dictionary
 	var k_snapshot: Dictionary = (snapshot.get("players", []) as Array)[0] as Dictionary
 	_expect(bool((k_snapshot.get("flags", {}) as Dictionary).get("cannot_deal_damage", false)) and (k_snapshot.get("active_breakthroughs", {}) as Dictionary).is_empty(), "Turn skill flags and breakthrough state must be present in deterministic snapshots.")
@@ -427,13 +766,13 @@ func _test_named_revised_card_effects() -> void:
 	far_target["position"] = Vector2i(13, 13)
 	far_target["hand"] = ["heavenly_sense_new#001"]
 	far_target["purchased_hand"] = []
-	var far_target_stamina_max_before := int(far_target.get("max_stamina", 0))
+	var far_target_health_max_before := int(far_target.get("max_health", 0))
 	tusk_state.players[0] = q
 	tusk_state.players[1] = far_target
 	var tusk := _find_command(tusk_state, MatchCommandScript.PLAY_CARD, "tusk_new#001")
 	_expect(not tusk.is_empty() and bool(tusk_state.call("submit_command", tusk)), "TUSK must be usable without distance restriction.")
 	_expect((tusk_state.get("pending_action") as Dictionary).is_empty(), "TUSK must not open a response window.")
-	_expect(int((tusk_state.call("player", 1) as Dictionary).get("max_stamina", -1)) == maxi(0, far_target_stamina_max_before - 2), "TUSK must reduce the target's stamina maximum by two.")
+	_expect(int((tusk_state.call("player", 1) as Dictionary).get("max_health", -1)) == maxi(1, far_target_health_max_before - 2), "TUSK must reduce the target's health maximum by two.")
 
 	var bloodbath_state: RefCounted = _state(["q", "ginger", "maddy", "signal"], 126)
 	var bloodbath_q: Dictionary = bloodbath_state.call("player", 0) as Dictionary
@@ -793,6 +1132,23 @@ func _test_confirmed_card_batch_one() -> void:
 	var thorn_source_health := int(thorn_state.players[0].get("health", 0))
 	thorn_state.call("_deal_damage", 1, 2, "true", 0, false)
 	_expect(int(thorn_state.players[0].get("health", 0)) == thorn_source_health - 1, "Thorn Armor must deal one ordinary damage back to a known source after actual damage.")
+	var shield_state: RefCounted = _state(["q", "k", "maddy", "signal"], 221)
+	shield_state.call("_equip", 0, "fear_shield_new#001")
+	shield_state.call("_equip", 1, "fear_shield_new#001")
+	shield_state.players[0]["position"] = Vector2i(0, 2)
+	shield_state.players[1]["position"] = Vector2i(1, 2)
+	shield_state.players[2]["position"] = Vector2i(2, 2)
+	var shield_attacker_health := int(shield_state.players[0].get("health", 0))
+	var shield_defender_health := int(shield_state.players[1].get("health", 0))
+	shield_state.call("_deal_damage", 1, 1, "true", 0, false)
+	_expect(int(shield_state.players[0].get("health", 0)) == shield_attacker_health - 1 and int(shield_state.players[1].get("health", 0)) == shield_defender_health - 1, "Opposing Fear Shields must stop after one collision reaction.")
+	var cape_state: RefCounted = _state(["q", "k", "maddy", "signal"], 222)
+	cape_state.call("_equip", 0, "flame_cape_new#001")
+	cape_state.call("_equip", 1, "flame_cape_new#001")
+	var cape_attacker_health := int(cape_state.players[0].get("health", 0))
+	var cape_defender_health := int(cape_state.players[1].get("health", 0))
+	cape_state.call("_deal_damage", 1, 1, "true", 0, false)
+	_expect(int(cape_state.players[0].get("health", 0)) == cape_attacker_health - 1 and int(cape_state.players[1].get("health", 0)) == cape_defender_health - 1, "Opposing Flame Capes must reflect only once.")
 
 	var charm_state: RefCounted = _state(["shya", "q", "ginger", "signal"], 206)
 	charm_state.call("_equip", 0, "shadow_charm_new#001")
@@ -1225,6 +1581,141 @@ func _test_purchased_cards_persist() -> void:
 		_expect(((state.call("player", 0) as Dictionary).get("purchased_hand", []) as Array).size() == 1, "Purchased card must persist across turns until played.")
 
 
+func _test_na1_purchased_card_bonuses() -> void:
+	var attack_state: RefCounted = _state(["na1", "q", "ginger", "signal"], 209)
+	attack_state.players[0]["hand"] = []
+	attack_state.players[0]["purchased_hand"] = ["slash_new#001"]
+	attack_state.players[0]["position"] = Vector2i(2, 2)
+	attack_state.players[1]["position"] = Vector2i(3, 2)
+	attack_state.players[1]["hand"] = []
+	var health_before := int(attack_state.players[1].get("health", 0))
+	_expect(bool(attack_state.call("submit_command", _find_command(attack_state, MatchCommandScript.PLAY_CARD, "slash_new#001"))), "Na1 must be able to play a purchased attack card.")
+	_expect(int(attack_state.players[1].get("health", 0)) == health_before - 2, "Na1 Foresight must resolve a purchased attack card twice.")
+
+	var defense_state: RefCounted = _state(["na1", "q", "ginger", "signal"], 210)
+	defense_state.players[0]["hand"] = []
+	defense_state.players[0]["purchased_hand"] = ["iron_body_new#001"]
+	defense_state.players[0]["common_deck"] = ["slash_new#002", "slash_new#003"]
+	defense_state.players[0]["profession_deck"] = []
+	defense_state.players[0]["stamina"] = 2
+	_expect(bool(defense_state.call("submit_command", _find_command(defense_state, MatchCommandScript.PLAY_CARD, "iron_body_new#001"))), "Na1 must be able to play a purchased defense card.")
+	_expect((defense_state.players[0].get("hand", []) as Array).size() == 2, "Na1 Foresight must draw two after a purchased defense card resolves.")
+
+	var strange_state: RefCounted = _state(["na1", "q", "ginger", "signal"], 211)
+	strange_state.players[0]["hand"] = []
+	strange_state.players[0]["purchased_hand"] = ["soul_drain_new#001"]
+	strange_state.players[0]["mana"] = 2
+	strange_state.players[0]["position"] = Vector2i(2, 2)
+	for target_id: int in [1, 2, 3]:
+		strange_state.players[target_id]["position"] = Vector2i(2 + target_id, 2)
+		strange_state.players[target_id]["hand"] = ["slash_new#00%d" % (target_id + 1)]
+	_expect(bool(strange_state.call("submit_command", _find_command(strange_state, MatchCommandScript.PLAY_CARD, "soul_drain_new#001"))), "Na1 must be able to play a purchased targeted strange card.")
+	var extra_request: Dictionary = strange_state.get("pending_skill_choice") as Dictionary
+	_expect(String(extra_request.get("kind", "")) == "na1_foresight_extra_target", "Na1 Foresight must request an additional target after the first purchased strange target resolves.")
+	_expect(bool(strange_state.call("submit_command", MatchCommandScript.make(MatchCommandScript.SKILL_CHOICE, 0, {"request_id": String(extra_request.get("request_id", "")), "value": 2}))), "Na1 must be able to select a second strange-card target.")
+	_expect((strange_state.players[0].get("hand", []) as Array).size() >= 2, "Na1 Foresight must resolve the strange card for an additional selected target.")
+
+
+func _test_na1_endless() -> void:
+	var state := _state(["na1", "ginger", "maddy", "signal"], 234)
+	var na1: Dictionary = state.players[0]
+	_expect((na1["na1_endless_marks"] as Dictionary).is_empty(), "Na1 must not mark the initial hand or regular draw-phase cards.")
+	for id: int in range(1, state.players.size()):
+		state.players[id]["hand"] = []
+	na1["hand"] = ["iron_body_new#001"]
+	na1["common_deck"] = ["slash_new#003", "iron_body_new#001"]
+	na1["profession_deck"] = []
+	state.call("_draw_cards", 0, 1)
+	_expect(bool(state.call("submit_command", _find_command(state, MatchCommandScript.PLAY_CARD, "iron_body_new#001"))), "Na1 must play the earlier held copy first.")
+	_expect(state.pending_discard.is_empty() and na1["hand"] == ["iron_body_new#001"], "An unmarked copy must not trigger Endless or use the marked duplicate.")
+	state.players[1]["hand"] = ["consume_new#001"]
+	_expect(bool(state.call("submit_command", _find_command(state, MatchCommandScript.PLAY_CARD, "iron_body_new#001"))), "Na1 must be able to use the play-phase copy.")
+	var consume: Dictionary = state.pending_skill_choice
+	_expect(consume.get("kind") == "consume_offer" and state.pending_discard.is_empty(), "Endless must let the opponent's Consume choice resolve after the passive draw.")
+	_expect(bool(state.call("submit_command", MatchCommandScript.make(MatchCommandScript.SKILL_CHOICE, 1, {"request_id": String(consume.get("request_id", "")), "value": "skip"}))), "The opponent can decline Consume.")
+	var discard: Dictionary = state.pending_discard
+	_expect(discard.get("reason_id") == "na1_endless" and discard.get("required_count") == 1 and state.players[0]["hand"] == ["slash_new#003"], "Endless requests exactly one discard from the resulting hand, without drawing twice.")
+	_expect(bool(state.call("submit_command", MatchCommandScript.make(MatchCommandScript.DISCARD_CARDS, 0, {"request_id": String(discard.get("request_id", "")), "card_ids": ["slash_new#003"]}))), "Na1 must be allowed to discard the card just drawn.")
+	_expect(state.pending_discard.is_empty() and state.na1_endless_queue.is_empty(), "Resolving the discard must clear the passive continuation.")
+
+	var buy := _state(["na1", "ginger", "maddy", "signal"], 235)
+	buy.players[0]["hand"] = []
+	buy.players[0]["coins"] = 9
+	buy.players[0]["common_deck"] = ["slash_new#004", "slash_new#003", "slash_new#002"]
+	buy.players[0]["profession_deck"] = []
+	for id: int in range(1, buy.players.size()):
+		buy.players[id]["hand"] = []
+	buy.market[0] = "iron_body_new#001"
+	_expect(bool(buy.call("submit_command", MatchCommandScript.make(MatchCommandScript.BUY, 0, {"market_index": 0}))), "Na1 must be able to buy a defense card.")
+	_expect(bool(buy.call("submit_command", _find_command(buy, MatchCommandScript.PLAY_CARD, "iron_body_new#001"))), "Na1 must be able to play that market card.")
+	_expect(buy.pending_discard.get("reason_id") == "na1_endless" and (buy.players[0]["hand"] as Array).size() == 3, "Foresight draws two for a purchased defense, followed by one draw and discard from Endless.")
+
+	var off_turn := _state(["na1", "ginger", "maddy", "signal"], 236)
+	off_turn.players[0]["hand"] = ["slash_new#001"]
+	off_turn.players[0]["common_deck"] = ["slash_new#002", "heavenly_sense_new#001"]
+	off_turn.players[0]["profession_deck"] = []
+	for id: int in range(1, off_turn.players.size()):
+		off_turn.players[id]["hand"] = []
+	off_turn.call("_draw_cards", 0, 1)
+	_expect(bool(off_turn.call("submit_command", MatchCommandScript.make(MatchCommandScript.END_TURN, 0))), "Na1 must be able to end the turn holding a marked card.")
+	off_turn.players[0]["position"] = Vector2i(2, 2)
+	# Ginger's attacks cannot be answered by targets above half health.
+	off_turn.players[0]["health"] = 3
+	off_turn.players[1]["position"] = Vector2i(3, 2)
+	off_turn.players[1]["hand"] = ["slash_new#003", "barrier_break_new#001"]
+	off_turn.players[1]["stamina"] = 4
+	var coins_before := int(off_turn.players[0]["coins"])
+	_expect(bool(off_turn.call("submit_command", MatchCommandScript.make(MatchCommandScript.PLAY_CARD, 1, {"card_id": "slash_new#003", "target_id": 0}))), "Ginger must be able to attack Na1.")
+	_expect(bool(off_turn.call("submit_command", MatchCommandScript.make(MatchCommandScript.RESPOND, 0, {"card_id": "heavenly_sense_new#001"}))), "Na1 must be able to use the marked defense as a response.")
+	_expect(int(off_turn.players[0]["coins"]) == coins_before + 1 and off_turn.pending_discard.get("reason_id") == "na1_endless", "A marked off-turn response must award one coin and also resolve draw-discard.")
+	var off_discard: Dictionary = off_turn.pending_discard
+	_expect(bool(off_turn.call("submit_command", MatchCommandScript.make(MatchCommandScript.DISCARD_CARDS, 0, {"request_id": String(off_discard.get("request_id", "")), "card_ids": ["slash_new#002"]}))), "Na1 must be able to complete an off-turn Endless discard.")
+	_expect(int(off_turn.players[0]["coins"]) == coins_before + 2, "The later off-turn discard is a separate card loss and must award its own coin.")
+	_expect(bool(off_turn.call("submit_command", MatchCommandScript.make(MatchCommandScript.PLAY_CARD, 1, {"card_id": "barrier_break_new#001", "target_id": 0}))), "Ginger must be able to select one of Na1's cards for Barrier Break.")
+	var barrier: Dictionary = off_turn.pending_skill_choice
+	_expect(bool(off_turn.call("submit_command", MatchCommandScript.make(MatchCommandScript.SKILL_CHOICE, 1, {"request_id": String(barrier.get("request_id", "")), "value": "hand|slash_new#001"}))), "Barrier Break must be able to remove Na1's held card.")
+	_expect(int(off_turn.players[0]["coins"]) == coins_before + 3 and off_turn.pending_discard.is_empty(), "A forced off-turn card loss must grant one coin without triggering draw-discard.")
+
+
+func _test_displacement_preview() -> void:
+	var match_state := _state(["maddy", "q", "ginger", "signal"], 186)
+	match_state.players[0]["position"] = Vector2i(4, 4)
+	match_state.players[1]["position"] = Vector2i(5, 4)
+	match_state.players[2]["position"] = Vector2i(7, 4)
+	match_state.players[3]["position"] = Vector2i(12, 12)
+	match_state.players[0]["stamina"] = 1
+	match_state.players[0]["hand"] = ["hand_repel_new#001"]
+	match_state.players[1]["hand"] = []
+	var before: Dictionary = match_state.deterministic_snapshot()
+	var rng_state: int = match_state.rng.state
+	var original_health := int(match_state.players[1]["health"])
+	var repel: Array[Dictionary] = match_state.displacement_preview(0, "hand_repel_new#001", 1)
+	_expect(repel.size() == 2 and repel[0]["to"] == Vector2i(6, 4) and repel[0]["blocker_id"] == 2 and repel[0]["collision_damage"] == 1 and repel[1]["to"] == Vector2i(3, 4), "Hand Repel must preview both movements and name the blocking player.")
+	_expect(match_state.deterministic_snapshot() == before and match_state.rng.state == rng_state, "Reading a displacement preview must not alter state or RNG.")
+	_expect(match_state.submit_command(_find_command(match_state, MatchCommandScript.PLAY_CARD, "hand_repel_new#001")), "The previewed Hand Repel command must remain legal.")
+	_expect(match_state.players[1]["position"] == repel[0]["to"] and match_state.players[0]["position"] == repel[1]["to"] and int(match_state.players[1]["health"]) == original_health - 2, "Hand Repel must settle at the predicted positions with one extra collision damage.")
+
+	var shock := _state(["maddy", "q", "ginger", "signal"], 187)
+	shock.players[0]["position"] = Vector2i(4, 4)
+	shock.players[0]["hand"] = ["shockwave_new#001"]
+	shock.players[0]["stamina"] = 1
+	shock.players[0]["mana"] = 1
+	shock.players[1]["position"] = Vector2i(5, 5)
+	shock.players[2]["position"] = Vector2i(3, 3)
+	shock.players[3]["position"] = Vector2i(3, 4)
+	shock.players[3]["flags"]["movement_immune"] = true
+	shock.destroyed_tiles["2:2"] = true
+	var forecast: Array[Dictionary] = shock.displacement_preview(0, "shockwave_new#001", -1)
+	_expect(forecast.size() == 3 and forecast[0]["to"] == Vector2i(6, 6) and forecast[1]["obstacle"] == "collapse" and forecast[1]["to"] == Vector2i(3, 3) and forecast[2]["immune"], "Shockwave must preview diagonals, destroyed cells, and immunity.")
+	_expect(shock.submit_command(_find_command(shock, MatchCommandScript.PLAY_CARD, "shockwave_new#001")), "The previewed Shockwave command must remain legal.")
+	for movement: Dictionary in forecast:
+		_expect(shock.players[int(movement["player_id"])]["position"] == movement["to"], "Each Shockwave target must end at the predicted destination.")
+	shock.players[0]["position"] = Vector2i(1, 1)
+	shock.players[1]["position"] = Vector2i(0, 0)
+	var edge: Array[Dictionary] = shock.displacement_preview(0, "shockwave_new#001", -1)
+	_expect(not edge.is_empty() and edge[0].get("obstacle") == "edge", "A push outside the map must preview the board edge.")
+
+
 func _test_thunderstorm_skill_discard() -> void:
 	var state: RefCounted = _state(["q", "ginger", "maddy", "signal"], 109)
 	var q: Dictionary = state.call("player", 0) as Dictionary
@@ -1244,6 +1735,8 @@ func _test_thunderstorm_skill_discard() -> void:
 	if thunderstorm.is_empty():
 		return
 	_expect(bool(state.call("submit_command", thunderstorm)), "Thunderstorm should open a discard request.")
+	var before_payment: Array[Dictionary] = state.call("drain_events") as Array[Dictionary]
+	_expect(not before_payment.any(func(event: Dictionary) -> bool: return event.get("type") == "thunderstorm_struck"), "The strike must wait until Q has paid the discard.")
 	var request: Dictionary = state.get("pending_skill_discard") as Dictionary
 	_expect(int(request.get("required_rank_sum", 0)) == 23, "Thunderstorm discard request must require rank sum 23.")
 	var invalid := MatchCommandScript.make(MatchCommandScript.SKILL_DISCARD, 0, {"request_id": request.get("request_id", ""), "card_ids": ["rally_new#003"]})
@@ -1263,6 +1756,10 @@ func _test_thunderstorm_skill_discard() -> void:
 	_expect(int(pending_a.get("player_id", -1)) == int(pending_b.get("player_id", -1)) and String(pending_a.get("skill_id", "")) == String(pending_b.get("skill_id", "")) and int(pending_a.get("required_rank_sum", 0)) == int(pending_b.get("required_rank_sum", 0)) and int(pending_a.get("target_id", -2)) == int(pending_b.get("target_id", -2)), "Same seed and command must produce identical skill discard requests: %s vs %s error=%s command=%s" % [JSON.stringify(pending_a), JSON.stringify(pending_b), String(replay_state.get("last_error")), JSON.stringify(replay_skill)])
 	var valid := MatchCommandScript.make(MatchCommandScript.SKILL_DISCARD, 0, {"request_id": request.get("request_id", ""), "card_ids": ["rally_new#003", "crossfire_new#003"]})
 	_expect(bool(state.call("submit_command", valid)), "Thunderstorm should resolve after a valid rank-sum discard: %s" % String(state.get("last_error")))
+	var rank_request: Dictionary = state.get("pending_skill_choice")
+	_expect(rank_request.get("kind") == "q_thunderstorm_rank" and rank_request.get("paid_card_ids") == ["rally_new#003", "crossfire_new#003"], "Thunderstorm's rank choice must retain the exact paid instances.")
+	var struck: Array[Dictionary] = (state.call("drain_events") as Array[Dictionary]).filter(func(event: Dictionary) -> bool: return event.get("type") == "thunderstorm_struck")
+	_expect(struck.size() == 1 and (struck[0].get("payload", {}) as Dictionary).get("target_ids") == [1], "Lightning feedback must identify the affected enemy, never Q.")
 	_expect((state.get("pending_skill_discard") as Dictionary).is_empty(), "Skill discard request must clear after payment.")
 	var enemy_after: Dictionary = state.call("player", 1) as Dictionary
 	_expect(int(enemy_after.get("health", 0)) < int(enemy_after.get("max_health", 0)) and int((enemy_after.get("statuses", {}) as Dictionary).get("paralyze", 0)) > 0, "Thunderstorm must damage and paralyze enemies in its area.")
@@ -1478,8 +1975,10 @@ func _test_endgame_barrier_and_durability() -> void:
 	durability_state.players[1]["position"] = Vector2i(3, 2)
 	durability_state.players[1]["hand"] = []
 	var attack_command := _find_command(durability_state, MatchCommandScript.PLAY_CARD, "slash_new#001")
-	_expect(not attack_command.is_empty() and bool(durability_state.call("submit_command", attack_command)), "An equipped weapon must support an attack before durability is consumed.")
-	_expect(String(((durability_state.call("player", 0) as Dictionary).get("equipment", {}) as Dictionary).get("weapon", "")).is_empty(), "A weapon at zero durability must be destroyed after supporting the attack.")
+	_expect(not attack_command.is_empty() and bool(durability_state.call("submit_command", attack_command)), "An equipped weapon must support an attack before turn-end durability is consumed.")
+	_expect(not String(((durability_state.call("player", 0) as Dictionary).get("equipment", {}) as Dictionary).get("weapon", "")).is_empty(), "Normal weapon attacks must not consume durability.")
+	durability_state.call("_handle_end_turn")
+	_expect(String(((durability_state.call("player", 0) as Dictionary).get("equipment", {}) as Dictionary).get("weapon", "")).is_empty(), "A weapon at zero durability must be destroyed at its owner's turn end.")
 
 
 func _test_k_strategy_medium_recovery() -> void:
@@ -1656,16 +2155,105 @@ func _test_na1_gold_passive() -> void:
 	damage_state.players[1]["coins"] = 3
 	var health_before := int(damage_state.players[1].get("health", 0))
 	damage_state.call("_deal_damage", 1, 2, "piercing", 0, true)
-	_expect(int(damage_state.players[1].get("health", 0)) == health_before and int(damage_state.players[1].get("coins", 0)) == 1, "Na1 must spend coins to cancel piercing damage as documented.")
+	_expect(int(damage_state.players[1].get("health", 0)) == health_before - 1 and int(damage_state.players[1].get("coins", 0)) == 2, "Na1 must spend one coin to prevent one damage as documented.")
 	damage_state.call("_deal_damage", 1, 2, "true", -1, false)
-	_expect(int(damage_state.players[1].get("health", 0)) == health_before - 1 and int(damage_state.players[1].get("coins", 0)) == 0, "Na1 must spend remaining coins against true damage, then take any uncovered damage.")
+	_expect(int(damage_state.players[1].get("health", 0)) == health_before - 3 and int(damage_state.players[1].get("coins", 0)) == 2, "Na1 Gold Tactician must only prevent the first damaging hit each complete round.")
 
 	var income_state: RefCounted = MatchStateScript.new(rules, catalog, ["na1", "q", "ginger", "signal"], 135)
-	income_state.players[0]["coins"] = 8
+	income_state.players[0]["coins"] = 10
 	income_state.call("_begin_turn")
-	_expect(int(income_state.players[0].get("coins", 0)) == 10, "Na1 must receive one coin per four held coins at the start of Na1's turn.")
+	_expect(int(income_state.players[0].get("coins", 0)) == 11, "Na1 must gain at most one coin per turn when holding at least five coins.")
 	income_state.call("_begin_turn")
-	_expect(int(income_state.players[0].get("coins", 0)) == 10, "Na1 must not repeatedly re-claim the same four-coin milestones on later turns.")
+	_expect(int(income_state.players[0].get("coins", 0)) == 12, "Na1 must apply the capped Gold Tactician income again on a later turn.")
+
+
+func _test_signal_frequency_flow() -> void:
+	var state := _state(["signal", "q", "ginger", "maddy"], 237)
+	state.players[0]["position"] = Vector2i(2, 2)
+	state.players[1]["position"] = Vector2i(3, 2)
+	state.players[2]["position"] = Vector2i(3, 3)
+	state.players[3]["position"] = Vector2i(4, 3)
+	state.players[0]["hand"] = []
+	_expect(_find_command(state, MatchCommandScript.USE_SKILL, "signal_frequency").is_empty(), "Frequency requires a hand card.")
+	state.players[0]["hand"] = ["iron_body_new#002", "slash_new#001"]
+	state.players[1]["hand"] = ["heavenly_sense_new#001", "iron_body_new#001"]
+	state.players[2]["hand"] = []
+	state.players[3]["hand"] = ["slash_new#003"]
+	state.players[2]["armor"] = 1
+	state.players[2]["common_deck"] = ["slash_new#004"]
+	state.players[2]["profession_deck"] = []
+	var victim_health := int(state.players[2]["health"])
+	var signal_stamina := int(state.players[0]["stamina"])
+	var q_health := int(state.players[1]["health"])
+	var q_coins := int(state.players[1]["coins"])
+	_expect(bool(state.call("submit_command", _find_command(state, MatchCommandScript.USE_SKILL, "signal_frequency"))), "Frequency opens with a legal medium choice.")
+	_expect(_submit_current_choice(state, 0, "iron_body_new#002"), "Frequency accepts one exact hand card.")
+	_expect(not (state.pending_skill_choice["options"] as Array).has("iron_body_new#001"), "Frequency cannot emulate a defense card.")
+	_expect(_submit_current_choice(state, 0, "slash_new#001"), "Frequency can emulate an eligible attack.")
+	_expect(_submit_current_choice(state, 0, "seat:1"), "Frequency validates and applies the attack's chosen target.")
+	_expect(state.players[0]["hand"] == ["slash_new#001"] and state.players[0]["signal_draw_top"] == ["iron_body_new#002"], "Frequency moves the medium without consuming a matching physical copy of the emulated card.")
+	_expect(int(state.players[0]["stamina"]) == signal_stamina - 1 and not (state.players[0]["discard"] as Array).has("slash_new#001"), "The emulated attack pays its cost without putting a synthetic copy in the discard pile.")
+	_expect(state.pending_skill_choice.is_empty() and state.pending_action.get("responder_id") == 1, "Resolve the emulated attack's response before offering gifts.")
+	_expect(bool(state.call("submit_command", MatchCommandScript.make(MatchCommandScript.RESPOND, 1, {"card_id": "heavenly_sense_new#001"}))), "The emulated attack accepts an ordinary response.")
+	_expect(int(state.players[1]["health"]) == q_health and state.pending_skill_choice.get("kind") == "signal_frequency_gift", "A canceled attack deals no damage and continues to the gift phase.")
+	_expect(_submit_current_choice(state, 1, "iron_body_new#001"), "A rival can offer a hand card.")
+	_expect(not (state.pending_skill_choice["options"] as Array).has(0), "Signal cannot be the target of the free One Dollar.")
+	_expect(_submit_current_choice(state, 1, 2), "An in-range rival can be targeted by the free One Dollar.")
+	_expect(int(state.players[1]["coins"]) == q_coins + 2 and int(state.players[1]["stamina"]) == 0 and int(state.players[1]["mana"]) == 0, "The gifted One Dollar grants two coins without off-turn resource costs.")
+	_expect(int(state.players[2]["health"]) == victim_health - 1 and state.players[2]["hand"] == ["slash_new#004"], "One Dollar resolves both hits and its damaged target draws exactly once.")
+	_expect(state.players[0]["hand"] == ["slash_new#001", "iron_body_new#001"], "The gift is transferred to Signal's hand.")
+	_expect(_submit_current_choice(state, 2, "skip"), "A rival may decline after drawing a card during the prior gift.")
+	_expect(_submit_current_choice(state, 3, "skip"), "The next eligible rival may skip without transferring a card.")
+	_expect(state.pending_skill_choice.is_empty() and _find_command(state, MatchCommandScript.USE_SKILL, "signal_frequency").is_empty(), "Frequency ends after one offer per rival and cannot be reused this turn.")
+	state.call("_draw_cards", 0, 1)
+	_expect((state.players[0]["hand"] as Array).back() == "iron_body_new#002" and (state.players[0]["signal_draw_top"] as Array).is_empty(), "Signal's next ordinary draw returns the exact medium before random draws.")
+
+
+func _test_signal_frequency_endgame() -> void:
+	for endgame_id: String in ["endgame_new#001", "endgame_ambitionist_new#001"]:
+		var state := _state(["signal", "q", "ginger", "maddy"], 238)
+		state.players[0]["hand"] = ["iron_body_new#002"]
+		state.players[0]["position"] = Vector2i(2, 2)
+		state.players[1]["position"] = Vector2i(3, 2)
+		state.players[2]["position"] = Vector2i(3, 3)
+		state.players[1]["hand"] = ["heavenly_sense_new#001"]
+		state.players[2]["hand"] = ["iron_body_new#001"]
+		state.players[3]["hand"] = []
+		var before_stamina := int(state.players[0]["stamina"])
+		var before_health := int(state.players[1]["health"])
+		_expect(bool(state.call("submit_command", _find_command(state, MatchCommandScript.USE_SKILL, "signal_frequency"))), "Frequency can start with a single medium.")
+		_expect(_submit_current_choice(state, 0, "iron_body_new#002"), "Frequency accepts the medium.")
+		_expect(_submit_current_choice(state, 0, endgame_id), "Frequency can emulate either Endgame variant.")
+		_expect(_submit_current_choice(state, 0, "seat:0"), "Frequency confirms the emulated Endgame.")
+		var request: Dictionary = state.get("pending_skill_choice")
+		_expect(request.get("kind") == "endgame_card" and bool(request.get("virtual", false)), "Virtual Endgame opens its own choice before the gift phase.")
+		for card_id: String in request.get("options", []):
+			var definition: Dictionary = catalog.call("resolve_card", card_id)
+			_expect(definition.get("category") != "equipment", "The virtual Endgame menu must contain only non-equipment cards.")
+		_expect(not _submit_current_choice(state, 0, "crowbar_new#001"), "The engine must reject a direct command to emulate equipment.")
+		_expect(not _submit_current_choice(state, 0, endgame_id), "The engine must reject recursive Endgame copies.")
+		_expect(_submit_current_choice(state, 0, "slash_new#001"), "Virtual Endgame can choose an affordable non-equipment card.")
+		_expect(_submit_current_choice(state, 0, "seat:1"), "Virtual Endgame can choose a target through the emulated card's targeting rules.")
+		_expect(state.players[0]["signal_draw_top"] == ["iron_body_new#002"] and (state.players[0]["hand"] as Array).is_empty(), "Virtual Endgame must put only the original medium on top of the deck.")
+		_expect((state.players[0]["discard"] as Array).is_empty() and String(state.players[0]["equipment"]["weapon"]).is_empty(), "Virtual Endgame must not create a physical card.")
+		_expect(int(state.players[0]["stamina"]) == before_stamina - 1, "The last-card discount only applies to a held copy of Endgame.")
+		_expect(state.pending_action.get("responder_id") == 1 and state.pending_skill_choice.is_empty(), "The selected attack's response must resolve before gifts.")
+		_expect(bool(state.call("submit_command", MatchCommandScript.make(MatchCommandScript.RESPOND, 1, {"card_id": "heavenly_sense_new#001"}))), "The selected attack can be answered.")
+		_expect(int(state.players[1]["health"]) == before_health and state.pending_skill_choice.get("kind") == "signal_frequency_gift" and state.pending_skill_choice.get("player_id") == 2, "After the response, the gift phase continues once.")
+		_expect(_submit_current_choice(state, 2, "skip") and state.pending_skill_choice.is_empty(), "Frequency finishes after a single gift sequence.")
+
+		var physical := _state(["signal", "q", "ginger", "maddy"], 239)
+		physical.players[0]["hand"] = [endgame_id]
+		physical.players[0]["stamina"] = 0
+		physical.players[0]["mana"] = 0
+		_expect(bool(physical.call("submit_command", _find_command(physical, MatchCommandScript.PLAY_CARD, endgame_id))), "A physical Endgame can be played as the last card.")
+		_expect(_submit_current_choice(physical, 0, "crowbar_new#001"), "A physical Endgame can still choose an equipment card.")
+		_expect((physical.players[0]["hand"] as Array).is_empty() and String(physical.players[0]["equipment"]["weapon"]) == endgame_id, "The physical Endgame itself occupies the slot.")
+
+
+func _submit_current_choice(state: RefCounted, actor_id: int, value: Variant) -> bool:
+	var request: Dictionary = state.get("pending_skill_choice")
+	return bool(state.call("submit_command", MatchCommandScript.make(MatchCommandScript.SKILL_CHOICE, actor_id, {"request_id": String(request.get("request_id", "")), "value": value})))
 
 
 func _test_signal_limit_and_q_end_turn_guard() -> void:
@@ -1692,12 +2280,44 @@ func _test_signal_limit_and_q_end_turn_guard() -> void:
 	var foresight_request: Dictionary = foresight_state.get("pending_skill_choice") as Dictionary
 	_expect(String(foresight_request.get("kind", "")) == "na1_foresight_draw", "Na1 must receive the Foresight draw-phase choice.")
 	_expect(bool(foresight_state.call("submit_command", MatchCommandScript.make(MatchCommandScript.SKILL_CHOICE, 0, {"request_id": String(foresight_request.get("request_id", "")), "value": 2}))), "Na1 must be able to skip two opening draws with Foresight.")
-	_expect((foresight_state.call("player", 0) as Dictionary).get("hand", []).size() == 5 and int((foresight_state.call("player", 0) as Dictionary).get("coins", 0)) == 6, "Na1 Foresight must trade two of three opening draws for four coins.")
+	_expect((foresight_state.call("player", 0) as Dictionary).get("hand", []).size() == 5 and int((foresight_state.call("player", 0) as Dictionary).get("coins", 0)) == 4, "Na1 Foresight must trade two of three opening draws for two coins.")
 
 	var q_state: RefCounted = _state(["q", "ginger", "maddy", "signal"], 137)
 	q_state.players[0]["q_thunder_guard_end_available"] = false
 	q_state.call("_resolve_q_thunder_guard_category", 0, "defense", {"revealed": [], "from_end_turn": true})
 	_expect(not bool((q_state.call("player", 0) as Dictionary).get("q_thunder_guard_end_available", false)), "An end-turn Thunder Guard defense result must not re-arm another end-turn Thunder Guard.")
+
+
+func _test_q_thunder_guard_end_turn_continuation() -> void:
+	for scenario: int in 3:
+		var state := _state(["q", "ginger", "maddy", "signal"], 137)
+		var q: Dictionary = state.players[0]
+		q["health"] = 3
+		q["hand"] = ["slash_new#001"] if scenario == 0 else ["slash_new#001", "slash_new#002"]
+		q["common_deck"] = ["rally_new#003"]
+		q["profession_deck"] = []
+		q["common_discard"] = []
+		q["profession_discard"] = []
+		q["q_thunder_guard_end_available"] = true
+		_expect(state.submit_command(MatchCommandScript.make(MatchCommandScript.END_TURN, 0)), "Q must be able to end the turn.")
+		if scenario != 0:
+			var discard: Dictionary = state.pending_discard
+			_expect(discard.get("reason_id") == "end_turn" and state.pending_skill_choice.is_empty(), "Q must discard before receiving the second Thunder Guard offer.")
+			_expect(state.submit_command(MatchCommandScript.make(MatchCommandScript.DISCARD_CARDS, 0, {"request_id": discard.get("request_id"), "card_ids": ["slash_new#002"]})), "Q must be able to discard the excess hand card.")
+		var offer: Dictionary = state.pending_skill_choice
+		_expect(offer.get("kind") == "q_thunder_guard_end_decision", "Q must receive second Thunder Guard after the discard step, including when no cards need discarding.")
+		if offer.get("kind") != "q_thunder_guard_end_decision":
+			continue
+		_expect(state.submit_command(MatchCommandScript.make(MatchCommandScript.SKILL_CHOICE, 0, {"request_id": offer["request_id"], "value": "skip" if scenario == 2 else "use"})), "Accepting or skipping second Thunder Guard must be legal.")
+		if scenario != 2:
+			var choice: Dictionary = state.pending_skill_choice
+			var options: Array = choice.get("options", [])
+			_expect(not options.is_empty(), "Thunder Guard must offer a category choice.")
+			if options.is_empty():
+				continue
+			_expect(state.submit_command(MatchCommandScript.make(MatchCommandScript.SKILL_CHOICE, 0, {"request_id": choice["request_id"], "value": options.front()})), "Q must be able to take a category from second Thunder Guard.")
+			_expect(state.players[0]["hand"].size() == 2, "Cards gained after the discard phase must remain in hand.")
+		_expect(state.active_player_index == 1 and state.legal_commands(0).is_empty(), "Q must hand over the turn immediately after resolving or skipping second Thunder Guard.")
 
 
 func _test_signal_collapsed_area_passive() -> void:

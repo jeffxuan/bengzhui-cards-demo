@@ -205,14 +205,14 @@ func _show_character_select(message: String = "") -> void:
 	var roster_grid: GridContainer = GridContainer.new()
 	var character_group: ButtonGroup = ButtonGroup.new()
 	character_buttons.clear()
-	roster_grid.columns = 2
+	roster_grid.columns = 3
 	roster_grid.add_theme_constant_override("h_separation", 10)
 	roster_grid.add_theme_constant_override("v_separation", 10)
 	roster_panel.add_child(roster_grid)
 	for character_id: String in CHARACTER_ORDER:
 		var character_definition: Dictionary = catalog.call("staged_character", character_id) as Dictionary
 		var button: Button = Button.new()
-		button.custom_minimum_size = Vector2(185, 82)
+		button.custom_minimum_size = Vector2(132, 74)
 		button.toggle_mode = true
 		button.button_group = character_group
 		button.text = "%s\n%s" % [String(character_definition.get("name", character_id)), _character_professions(character_definition)]

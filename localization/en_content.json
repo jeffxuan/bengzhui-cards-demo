@@ -496,5 +496,10 @@
   "调频": "Tune Frequency",
   "造成1点穿透伤害并施加混乱。": "Deal 1 piercing damage and inflict Confusion.",
   "导航推进": "Navigation Boost",
-  "摸2张牌并获得1点护甲。": "Draw 2 cards and gain 1 Armor."
+  "摸2张牌并获得1点护甲。": "Draw 2 cards and gain 1 Armor.",
+  "盾卫": "Aegis",
+  "守护誓约": "Guardian Oath",
+  "坚守": "Stand Firm",
+  "每轮第一次替其他角色承受伤害后，获得1点护甲并摸1张牌。": "The first time each round you take damage for another character, gain 1 Armor and Draw 1 card.",
+  "选择一名距离2以内的角色。本轮其下一次受到的伤害由你承受，随后你获得1点护甲。": "Choose a character within Range 2. You take their next damage this round, then gain 1 Armor."
 }

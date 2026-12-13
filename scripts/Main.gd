@@ -180,39 +180,53 @@ func _show_character_select(message: String = "") -> void:
 	var center: CenterContainer = CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	screen_root.add_child(center)
+	var text_scale: float = float(settings.get("text_scale", 1.0)) if not settings.is_empty() else 1.0
+	var compact_layout: bool = text_scale > 1.15 or not notices.is_empty()
+	var band_height: float = 340.0 if compact_layout else 396.0
 	var content: VBoxContainer = VBoxContainer.new()
-	content.custom_minimum_size = Vector2(780, 620)
-	content.add_theme_constant_override("separation", 16)
+	content.custom_minimum_size = Vector2(900, 0)
+	content.add_theme_constant_override("separation", 10 if compact_layout else 14)
 	center.add_child(content)
-	var title: Label = _label("崩坠牌局", 38, COLORS["ink"] as Color)
+	var title: Label = _label("崩坠牌局", 32 if compact_layout else 38, COLORS["ink"] as Color)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	content.add_child(title)
-	var subtitle: Label = _label("选择你的角色", 18, COLORS["muted"] as Color)
+	var subtitle: Label = _label("选择你的角色", 16 if compact_layout else 18, COLORS["muted"] as Color)
 	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	content.add_child(subtitle)
 	if not notices.is_empty():
-		var message_label: Label = _label("\n".join(notices), 15, COLORS["danger"] as Color)
+		var message_label: Label = _label("\n".join(notices), 14, COLORS["danger"] as Color)
 		message_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		message_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		message_label.custom_minimum_size.x = 860
 		content.add_child(message_label)
 	var selection_band: HBoxContainer = HBoxContainer.new()
-	selection_band.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	selection_band.add_theme_constant_override("separation", 18)
+	selection_band.custom_minimum_size = Vector2(900, band_height)
+	selection_band.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	selection_band.add_theme_constant_override("separation", 16)
 	content.add_child(selection_band)
 	var roster_panel: PanelContainer = _panel(COLORS["surface"] as Color)
-	roster_panel.custom_minimum_size = Vector2(420, 420)
+	roster_panel.custom_minimum_size = Vector2(468, band_height)
 	selection_band.add_child(roster_panel)
+	var roster_scroll: ScrollContainer = ScrollContainer.new()
+	roster_scroll.custom_minimum_size.y = 0
+	roster_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	roster_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	roster_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	roster_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	roster_panel.add_child(roster_scroll)
 	var roster_grid: GridContainer = GridContainer.new()
 	var character_group: ButtonGroup = ButtonGroup.new()
 	character_buttons.clear()
 	roster_grid.columns = 3
-	roster_grid.add_theme_constant_override("h_separation", 10)
-	roster_grid.add_theme_constant_override("v_separation", 10)
-	roster_panel.add_child(roster_grid)
+	roster_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	roster_grid.add_theme_constant_override("h_separation", 8)
+	roster_grid.add_theme_constant_override("v_separation", 8)
+	roster_scroll.add_child(roster_grid)
 	for character_id: String in CHARACTER_ORDER:
 		var character_definition: Dictionary = catalog.call("staged_character", character_id) as Dictionary
 		var button: Button = Button.new()
-		button.custom_minimum_size = Vector2(132, 74)
+		button.custom_minimum_size = Vector2(132, 62)
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		button.toggle_mode = true
 		button.button_group = character_group
 		button.text = "%s\n%s" % [String(character_definition.get("name", character_id)), _character_professions(character_definition)]
@@ -221,12 +235,14 @@ func _show_character_select(message: String = "") -> void:
 		roster_grid.add_child(button)
 		character_buttons[character_id] = button
 	var detail_panel: PanelContainer = _panel(COLORS["surface"] as Color)
+	detail_panel.custom_minimum_size = Vector2(416, band_height)
 	detail_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	selection_band.add_child(detail_panel)
 	var detail_box: VBoxContainer = VBoxContainer.new()
-	detail_box.add_theme_constant_override("separation", 12)
+	detail_box.add_theme_constant_override("separation", 10)
 	detail_panel.add_child(detail_box)
 	var detail_scroll: ScrollContainer = ScrollContainer.new()
+	detail_scroll.custom_minimum_size.y = 0
 	detail_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	detail_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	detail_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
@@ -238,7 +254,7 @@ func _show_character_select(message: String = "") -> void:
 	start_button = Button.new()
 	start_button.text = "以此角色开始"
 	start_button.icon = load("res://assets/third_party/lucide/swords.svg") as Texture2D
-	start_button.custom_minimum_size.y = 48
+	start_button.custom_minimum_size.y = 46
 	start_button.pressed.connect(_start_new_match)
 	detail_box.add_child(start_button)
 	var footer: HBoxContainer = HBoxContainer.new()

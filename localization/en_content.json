@@ -501,5 +501,10 @@
   "守护誓约": "Guardian Oath",
   "坚守": "Stand Firm",
   "每轮第一次替其他角色承受伤害后，获得1点护甲并摸1张牌。": "The first time each round you take damage for another character, gain 1 Armor and Draw 1 card.",
-  "选择一名距离2以内的角色。本轮其下一次受到的伤害由你承受，随后你获得1点护甲。": "Choose a character within Range 2. You take their next damage this round, then gain 1 Armor."
+  "选择一名距离2以内的角色。本轮其下一次受到的伤害由你承受，随后你获得1点护甲。": "Choose a character within Range 2. You take their next damage this round, then gain 1 Armor.",
+  "莱尼": "Lenny",
+  "守望": "Watchful Guard",
+  "战歌": "War Song",
+  "你弃置的牌可以依次放回牌堆顶，让下一个摸牌角色多摸1张。": "Cards you discard may be placed on top of the deck in order. The next character to draw cards draws 1 extra card.",
+  "出牌阶段限一次，消耗1点法力，选择一名其他角色使其摸1张牌。": "Once during your play phase, spend 1 Mana to choose another character. They Draw 1 card."
 }

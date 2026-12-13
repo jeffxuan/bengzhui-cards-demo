@@ -47,7 +47,8 @@ const CHARACTER_SCENES := {
 	"zc": preload("res://assets/third_party/kaykit_adventurers/Rogue.glb"),
 	"na1": preload("res://assets/third_party/kaykit_adventurers/Mage.glb"),
 	"maddy": preload("res://assets/third_party/kaykit_adventurers/Rogue.glb"),
-	"signal": preload("res://assets/third_party/kaykit_adventurers/Knight.glb")
+	"signal": preload("res://assets/third_party/kaykit_adventurers/Knight.glb"),
+	"lenny": preload("res://assets/third_party/kaykit_adventurers/Knight.glb")
 }
 
 const BOARD_HALF := 7.0

@@ -5311,6 +5311,16 @@ func _skill_definition(player_id: int, skill_id: String) -> Dictionary:
 			aegis_guard["cost"] = {"stamina": 0, "mana": 1}
 			aegis_guard["effects"] = [{"op": "guard_next_damage"}]
 			return aegis_guard
+		if revised_skill_id == "lenny_war_song":
+			var war_song := revised_skill.duplicate(true)
+			war_song["id"] = skill_id
+			war_song["revised_skill_id"] = revised_skill_id
+			war_song["category"] = "skill"
+			war_song["target"] = "alive"
+			war_song["range"] = 3
+			war_song["cost"] = {"stamina": 0, "mana": 1}
+			war_song["effects"] = [{"op": "draw_target", "amount": 1}]
+			return war_song
 		if revised_skill_id == "shya_break_flash":
 			return {}
 		if revised_skill_id == "ginger_waist":

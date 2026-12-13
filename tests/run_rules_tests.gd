@@ -85,9 +85,11 @@ func _test_content_contract() -> void:
 		if String(entry.get("kind", "")) == "staged_card":
 			provisional_ids.append(String(entry.get("id", "")))
 	_expect(provisional_ids.is_empty(), "All staged cards must be fully mapped before the complete-card baseline is accepted.")
-	_expect((catalog.get("staged_characters") as Array).size() == 9, "新版首发角色暂存清单应包含9名角色。")
+	_expect((catalog.get("staged_characters") as Array).size() == 10, "新版首发角色暂存清单应包含10名角色。")
 	var aegis_staged: Dictionary = catalog.call("staged_character", "aegis") as Dictionary
 	_expect((aegis_staged.get("professions", []) as Array).has("guardian") and int(aegis_staged.get("health", 0)) == 9, "Aegis must expose the guardian profession and frontline health.")
+	var lenny_staged: Dictionary = catalog.call("staged_character", "lenny") as Dictionary
+	_expect((lenny_staged.get("professions", []) as Array).has("guardian") and int(lenny_staged.get("mana", 0)) == 3, "Lenny must expose the guardian profession and support mana.")
 	var q_staged: Dictionary = catalog.call("staged_character", "q") as Dictionary
 	_expect((q_staged.get("professions", []) as Array).size() == 2, "Q must expose both revised professions.")
 	var q_skill: Dictionary = catalog.call("staged_skill", "q", "q_thunderstorm") as Dictionary

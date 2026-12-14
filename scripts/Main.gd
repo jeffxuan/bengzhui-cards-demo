@@ -1352,7 +1352,10 @@ func _refresh_skills() -> void:
 	var in_play_phase := legal.has(MatchCommandScript.make(MatchCommandScript.END_TURN, 0))
 	var displayed_revised_skills: Dictionary = {}
 	var available_count := 0
-	for skill_value: Variant in character_definition.get("skills", []) as Array:
+	var skill_source: Array = character_definition.get("skills", []) as Array
+	if skill_source.is_empty():
+		skill_source = staged_character.get("skills", []) as Array
+	for skill_value: Variant in skill_source:
 		var skill: Dictionary = skill_value as Dictionary
 		var skill_id: String = String(skill.get("id", ""))
 		var usage_policy: Dictionary = state.call("skill_usage_policy", 0, skill_id) as Dictionary

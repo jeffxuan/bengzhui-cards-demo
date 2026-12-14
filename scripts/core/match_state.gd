@@ -5316,7 +5316,7 @@ func _skill_definition(player_id: int, skill_id: String) -> Dictionary:
 			war_song["id"] = skill_id
 			war_song["revised_skill_id"] = revised_skill_id
 			war_song["category"] = "skill"
-			war_song["target"] = "alive"
+			war_song["target"] = "enemy"
 			war_song["range"] = 3
 			war_song["cost"] = {"stamina": 0, "mana": 1}
 			war_song["effects"] = [{"op": "draw_target", "amount": 1}]

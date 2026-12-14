@@ -71,6 +71,7 @@ var summary_label: Label
 var action_hint_label: Label
 var resources_box: GridContainer
 var status_box: HFlowContainer
+var hud_status_box: HFlowContainer
 var equipment_box: VBoxContainer
 var skill_box: VBoxContainer
 var market_box: VBoxContainer
@@ -751,6 +752,12 @@ func _build_hand_band() -> Control:
 	hand_count_label = _label("", 13, Color("c6b29b"))
 	hand_count_label.tooltip_text = "I 查看卡牌"
 	resource_column.add_child(hand_count_label)
+	var hud_status_title := _label("状态", 12, COLORS["gold"] as Color)
+	resource_column.add_child(hud_status_title)
+	hud_status_box = HFlowContainer.new()
+	hud_status_box.add_theme_constant_override("h_separation", 7)
+	hud_status_box.add_theme_constant_override("v_separation", 3)
+	resource_column.add_child(hud_status_box)
 	var hand_column: VBoxContainer = VBoxContainer.new()
 	hand_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hand_column.add_theme_constant_override("separation", 6)
@@ -920,26 +927,33 @@ func _refresh_resources() -> void:
 
 func _refresh_statuses() -> void:
 	_clear_children(status_box)
+	_clear_children(hud_status_box)
 	var human: Dictionary = state.call("player", 0) as Dictionary
 	var statuses: Dictionary = human.get("statuses", {}) as Dictionary
 	for status_id: String in statuses:
 		var definition: Dictionary = catalog.call("status", status_id) as Dictionary
-		status_box.add_child(_status_chip(
-			_status_icon(status_id),
-			"%s ×%d" % [String(definition.get("name", status_id)), int(statuses[status_id])],
-			String(definition.get("description", "")),
-			_status_color(status_id)
-		))
+		var value := "%s ×%d" % [String(definition.get("name", status_id)), int(statuses[status_id])]
+		var tip := String(definition.get("description", ""))
+		var color := _status_color(status_id)
+		status_box.add_child(_status_chip(_status_icon(status_id), value, tip, color))
+		hud_status_box.add_child(_status_chip(_status_icon(status_id), value, tip, color))
 	var modifiers: Dictionary = human.get("modifiers", {}) as Dictionary
 	for modifier_id: String in modifiers:
 		var modifier_name: String = "祈祷" if modifier_id == "free_cast" else "回声"
 		var modifier_description: String = "下一张牌费用为0。" if modifier_id == "free_cast" else "下一张伤害牌额外造成1点伤害。"
-		status_box.add_child(_status_chip("res://assets/third_party/lucide/sparkles.svg", modifier_name, modifier_description, COLORS["gold"] as Color))
+		var modifier_chip := _status_chip("res://assets/third_party/lucide/sparkles.svg", modifier_name, modifier_description, COLORS["gold"] as Color)
+		status_box.add_child(modifier_chip)
+		hud_status_box.add_child(_status_chip("res://assets/third_party/lucide/sparkles.svg", modifier_name, modifier_description, COLORS["gold"] as Color))
 	if int(human.get("flash", 0)) > 0:
-		status_box.add_child(_status_chip("res://assets/third_party/lucide/sparkles.svg", "闪光 ×%d" % int(human.get("flash", 0)), "免疫混乱；每回合第一张攻击牌伤害+1，且不获得隐匿攻击增益。", COLORS["gold"] as Color))
+		var flash_value := "闪光 ×%d" % int(human.get("flash", 0))
+		var flash_tip := "免疫混乱；每回合第一张攻击牌伤害+1，且不获得隐匿攻击增益。"
+		status_box.add_child(_status_chip("res://assets/third_party/lucide/sparkles.svg", flash_value, flash_tip, COLORS["gold"] as Color))
+		hud_status_box.add_child(_status_chip("res://assets/third_party/lucide/sparkles.svg", flash_value, flash_tip, COLORS["gold"] as Color))
 	if status_box.get_child_count() == 0:
 		var empty_label: Label = _label("无状态效果", 13, COLORS["muted"] as Color)
 		status_box.add_child(empty_label)
+		var hud_empty: Label = _label("无", 12, COLORS["muted"] as Color)
+		hud_status_box.add_child(hud_empty)
 
 
 func _refresh_equipment() -> void:

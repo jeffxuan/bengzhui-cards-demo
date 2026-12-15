@@ -3,7 +3,7 @@
 ## 可接受来源
 
 - 代码参考：Godot Demo Projects、经逐项审核的 MIT/ISC/BSD/Apache-2.0 项目。
-- 美术与音频：Kenney CC0、OpenGameArt 的 CC0/CC-BY、Freesound 的 CC0/CC-BY。
+- 美术与音频：Kenney CC0、Poly Haven CC0、OpenGameArt 的 CC0/CC-BY、Freesound 的 CC0/CC-BY。
 - 字体：SIL Open Font License；图标：Lucide ISC。
 - GPL、AGPL、CC-BY-SA、CC-BY-NC、来源不明或无法保留原许可证的资源不得进入仓库。
 
@@ -17,3 +17,5 @@
 4. 发布前逐项确认清单、文件路径和构建产物中的资源一致。
 
 当前音效来自 Kenney UI Audio 与 Impact Sounds 1.0，均为 CC0；项目不包含背景音乐。
+
+用户于 2026-11-07 提供的 32 张手绘卡面使用独立的 `assets/card_art/manifest.json` 记录原始和处理后哈希。对应表、处理流程和授权边界见 [卡面接入记录](CARD_ART.md)；不将用户插画自动纳入 MIT 或 CC0。

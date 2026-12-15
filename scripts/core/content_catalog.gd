@@ -110,7 +110,9 @@ func logical_card_id(value: String) -> String:
 
 
 func character(character_id: String) -> Dictionary:
-	return characters_by_id.get(character_id, {}) as Dictionary
+	if characters_by_id.has(character_id):
+		return characters_by_id[character_id] as Dictionary
+	return staged_character(character_id)
 
 
 func status(status_id: String) -> Dictionary:

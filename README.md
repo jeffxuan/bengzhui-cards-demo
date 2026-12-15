@@ -4,11 +4,11 @@ Godot 4.6.3 的单人试玩版。默认模式为 1 名玩家对 3 名 AI。15×1
 
 这是面向外部试玩者的开发版构建：规则和内容已经可以完整开局、结束并保存，但仍会有少量复杂牌面和角色流程标记为 provisional，试玩时请通过调试信息面板记录种子和复现步骤。
 
-下载 [v0.1.0-dev.9-playtest.2](https://github.com/jeffxuan/bengzhui-cards-demo/releases/tag/v0.1.0-dev.9-playtest.2) 的 Windows 或 macOS 压缩包。同页提供 SHA-256 校验文件。
+下载 [v0.1.0-dev.9-playtest.3](https://github.com/jeffxuan/bengzhui-cards-demo/releases/tag/v0.1.0-dev.9-playtest.3) 的 Windows 或 macOS 压缩包。同页提供 SHA-256 校验文件。
 
 ## 运行
 
-支持简体中文和 English。在主菜单或对局内打开「设置 → 语言 / Language」，选择 English；语言选择会自动保存。菜单、165 张新版卡牌、8 名角色技能、事件、教程及战斗记录均已接入英文。
+支持简体中文和 English。在主菜单或对局内打开「设置 → 语言 / Language」，选择 English；语言选择会自动保存。菜单、165 张新版卡牌、10 名角色技能、事件、教程及战斗记录均已接入英文。
 
 ```bash
 /Users/jeff.jiang/Desktop/Godot.app/Contents/MacOS/Godot --editor --path .

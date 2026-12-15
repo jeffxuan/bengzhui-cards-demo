@@ -4,6 +4,7 @@ const AIControllerScript = preload("res://scripts/core/ai_controller.gd")
 const AudioFeedbackScript = preload("res://scripts/ui/audio_feedback.gd")
 const BoardViewScript = preload("res://scripts/ui/board_view_3d.gd")
 const HandCardScript = preload("res://scripts/ui/hand_card.gd")
+const CardCastVfxScript = preload("res://scripts/ui/card_cast_vfx.gd")
 const CardInspectButtonScript = preload("res://scripts/ui/card_inspect_button.gd")
 const ContentCatalogScript = preload("res://scripts/core/content_catalog.gd")
 const MatchCommandScript = preload("res://scripts/core/match_command.gd")
@@ -29,7 +30,7 @@ const HUD_WOOD := Color("211713")
 const HUD_BRASS := Color("806344")
 const HUD_PAPER := Color("f3ddba")
 const CHARACTER_ORDER: Array[String] = ["q", "k", "shya", "ginger", "zc", "na1", "maddy", "signal", "aegis", "lenny"]
-const PASSIVE_NAMES := {"k_collapse": "沉浸坍缩", "shya_flash": "闪佑", "ginger_fist": "拳道", "zc_insect": "虫刻", "na1_gold": "金纵", "maddy_bag": "宝袋", "signal_mix": "混音", "lenny_watch": "守望"}
+const PASSIVE_NAMES := {"k_collapse": "沉浸坍缩", "shya_flash": "闪佑", "ginger_fist": "拳道", "zc_insect": "虫刻", "na1_gold": "金纵", "maddy_bag": "宝袋", "signal_mix": "混音", "aegis_oath": "守护誓约", "lenny_watch": "守望"}
 const PLAY_REVEAL_SECONDS := 0.85
 const AREA_DIRECTION_NAMES := {"row": "所在行", "column": "所在列", "northwest": "左上 2×2", "northeast": "右上 2×2", "southwest": "左下 2×2", "southeast": "右下 2×2"}
 
@@ -73,6 +74,10 @@ var resources_box: GridContainer
 var status_box: HFlowContainer
 var hud_status_box: HFlowContainer
 var equipment_box: VBoxContainer
+var equip_dock: PanelContainer
+var dock_equipment_box: VBoxContainer
+var dock_status_box: HFlowContainer
+var dock_status_divider: Control
 var skill_box: VBoxContainer
 var market_box: VBoxContainer
 var opponents_box: HBoxContainer
@@ -85,6 +90,7 @@ var hand_box: HBoxContainer
 var hand_count_label: Label
 var hand_scroll: ScrollContainer
 var hand_band: Control
+var targeting_arrow: CardCastVfxScript
 var card_motion_layer: Control
 var log_label: RichTextLabel
 var skills_button: Button
@@ -372,7 +378,7 @@ func _build_match_screen() -> void:
 	var background: ColorRect = _background()
 	screen_root.add_child(background)
 	var page: VBoxContainer = VBoxContainer.new()
-	page.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 12)
+	page.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 6)
 	page.add_theme_constant_override("separation", 0)
 	screen_root.add_child(page)
 	page.add_child(_build_top_bar())
@@ -399,6 +405,7 @@ func _build_match_screen() -> void:
 	board_view.selection_cancel_requested.connect(_cancel_aim)
 	body.add_child(board_view)
 	board_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_build_equip_dock(body)
 	_build_drawer(body)
 	_build_area_panel(body)
 	last_play_button = CardInspectButtonScript.new() as Button
@@ -406,14 +413,19 @@ func _build_match_screen() -> void:
 	last_play_button.visible = false
 	last_play_player = -1
 	last_play_button.pressed.connect(_open_last_play)
+	_style_table_button(last_play_button, false)
 	body.add_child(last_play_button)
 	last_play_button.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	last_play_button.offset_left = -252
+	last_play_button.offset_left = -260
 	last_play_button.offset_right = -10
 	last_play_button.offset_top = 8
-	last_play_button.offset_bottom = 48
+	last_play_button.offset_bottom = 50
 	last_play_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	page.add_child(_build_hand_band())
+	targeting_arrow = CardCastVfxScript.new()
+	targeting_arrow.persistent_mode = true
+	targeting_arrow.visible = false
+	screen_root.add_child(targeting_arrow)
 	card_motion_layer = Control.new()
 	card_motion_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	card_motion_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -427,8 +439,8 @@ func _build_top_bar() -> Control:
 	var panel_style: StyleBoxFlat = panel.get_theme_stylebox("panel") as StyleBoxFlat
 	panel_style.corner_radius_bottom_left = 0
 	panel_style.corner_radius_bottom_right = 0
-	panel_style.content_margin_top = 6
-	panel_style.content_margin_bottom = 6
+	panel_style.content_margin_top = 2
+	panel_style.content_margin_bottom = 2
 	panel.custom_minimum_size.y = 58
 	var bar: HBoxContainer = HBoxContainer.new()
 	bar.add_theme_constant_override("separation", 12)
@@ -438,7 +450,7 @@ func _build_top_bar() -> Control:
 	turn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	turn.add_theme_constant_override("separation", 1)
 	bar.add_child(turn)
-	turn_phase_label = _label("", 22, HUD_PAPER)
+	turn_phase_label = _label("", 20, HUD_PAPER)
 	turn_phase_label.add_theme_font_override("font", _hud_heading_font())
 	turn_phase_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	turn.add_child(turn_phase_label)
@@ -645,6 +657,53 @@ func _confirm_area_direction(option: String) -> void:
 		_submit_human_command(MatchCommandScript.make(MatchCommandScript.SKILL_CHOICE, 0, {"request_id": pending["request_id"], "value": option}))
 
 
+func _build_equip_dock(body: Control) -> void:
+	equip_dock = PanelContainer.new()
+	equip_dock.name = "EquipDock"
+	var dock_style := _style_box(Color(0.11, 0.085, 0.075, 0.92), HUD_BRASS, 8, 1)
+	dock_style.content_margin_left = 10.0
+	dock_style.content_margin_right = 10.0
+	dock_style.content_margin_top = 8.0
+	dock_style.content_margin_bottom = 8.0
+	dock_style.shadow_size = 10
+	dock_style.shadow_color = Color(0.0, 0.0, 0.0, 0.55)
+	equip_dock.add_theme_stylebox_override("panel", dock_style)
+	body.add_child(equip_dock)
+	equip_dock.anchor_top = 1.0
+	equip_dock.anchor_bottom = 1.0
+	equip_dock.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	equip_dock.offset_left = 10
+	equip_dock.offset_right = 218
+	equip_dock.offset_top = -170
+	equip_dock.offset_bottom = -8
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 5)
+	equip_dock.add_child(box)
+	var title := _label("装备栏", 13, COLORS["gold"] as Color)
+	title.add_theme_font_override("font", _hud_heading_font())
+	box.add_child(title)
+	dock_equipment_box = VBoxContainer.new()
+	dock_equipment_box.add_theme_constant_override("separation", 4)
+	box.add_child(dock_equipment_box)
+	dock_status_divider = HSeparator.new()
+	var div_line := StyleBoxLine.new()
+	div_line.color = HUD_BRASS.darkened(0.3)
+	dock_status_divider.add_theme_stylebox_override("separator", div_line)
+	dock_status_divider.visible = false
+	box.add_child(dock_status_divider)
+	dock_status_box = HFlowContainer.new()
+	dock_status_box.add_theme_constant_override("h_separation", 5)
+	dock_status_box.add_theme_constant_override("v_separation", 4)
+	dock_status_box.visible = false
+	box.add_child(dock_status_box)
+
+
+func _sync_equip_dock_visibility() -> void:
+	if equip_dock == null or not is_instance_valid(equip_dock):
+		return
+	equip_dock.visible = not detail_drawer.visible and not area_panel.visible
+
+
 func _build_drawer(body: Control) -> void:
 	drawer_kind = ""
 	drawer_sections.clear()
@@ -652,17 +711,25 @@ func _build_drawer(body: Control) -> void:
 	detail_drawer.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	body.add_child(detail_drawer)
 	detail_drawer.anchor_bottom = 1.0
-	detail_drawer.offset_right = 260
+	detail_drawer.offset_right = lerpf(252, 306, clampf((float(settings.get("text_scale", 1.0)) - 1.0) / 0.35, 0, 1))
+	detail_drawer.follow_focus = true
 	detail_drawer.hide()
-	var panel: PanelContainer = _panel(COLORS["surface"] as Color)
+	var panel: PanelContainer = PanelContainer.new()
+	var drawer_style := _style_box(Color(0.12, 0.09, 0.08, 0.96), HUD_BRASS, 8, 1)
+	drawer_style.shadow_size = 0
+	drawer_style.content_margin_left = 8
+	drawer_style.content_margin_right = 8
+	drawer_style.shadow_color = Color(0.0, 0.0, 0.0, 0.60)
+	panel.add_theme_stylebox_override("panel", drawer_style)
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	detail_drawer.add_child(panel)
 	var box: VBoxContainer = VBoxContainer.new()
-	box.add_theme_constant_override("separation", 10)
+	box.add_theme_constant_override("separation", 8)
 	panel.add_child(box)
 	var close := Button.new()
 	close.text = "关闭面板"
+	_style_table_button(close, true)
 	close.pressed.connect(_toggle_drawer.bind(""))
 	box.add_child(close)
 	var combat := _drawer_section(box, "combat", "角色技能")
@@ -671,7 +738,7 @@ func _build_drawer(body: Control) -> void:
 	combat.add_child(skill_box)
 	combat.add_child(_section_label("你的状态"))
 	status_box = HFlowContainer.new()
-	status_box.add_theme_constant_override("h_separation", 8)
+	status_box.add_theme_constant_override("h_separation", 6)
 	status_box.add_theme_constant_override("v_separation", 4)
 	combat.add_child(status_box)
 	combat.add_child(_section_label("装备栏"))
@@ -697,6 +764,7 @@ func _build_drawer(body: Control) -> void:
 
 func _drawer_section(parent: Control, id: String, title: String) -> VBoxContainer:
 	var section := VBoxContainer.new()
+	section.add_theme_constant_override("separation", 6)
 	section.add_child(_section_label(title))
 	parent.add_child(section)
 	drawer_sections[id] = section
@@ -708,6 +776,8 @@ func _toggle_drawer(kind: String, focus_board: bool = true) -> void:
 	detail_drawer.visible = not drawer_kind.is_empty()
 	for id: String in drawer_sections:
 		(drawer_sections[id] as Control).visible = id == drawer_kind
+	_sync_equip_dock_visibility()
+	_sync_targeting_arrow(false)
 	if detail_drawer.visible:
 		detail_drawer.scroll_vertical = 0
 		var first_button := _first_enabled_button_in(drawer_sections[drawer_kind] as Control)
@@ -720,52 +790,62 @@ func _toggle_drawer(kind: String, focus_board: bool = true) -> void:
 
 
 func _build_hand_band() -> Control:
-	var panel := _panel(HUD_WOOD, HUD_BRASS)
+	var panel := _panel(Color("1b1310"), HUD_BRASS)
 	hand_band = panel
 	var text_scale := float(settings.get("text_scale", 1.0))
-	panel.custom_minimum_size.y = lerpf(208, 232, clampf((text_scale - 1.0) / 0.35, 0.0, 1.0))
+	panel.custom_minimum_size.y = lerpf(212, 236, clampf((text_scale - 1.0) / 0.35, 0.0, 1.0))
 	var panel_style: StyleBoxFlat = panel.get_theme_stylebox("panel") as StyleBoxFlat
 	panel_style.corner_radius_top_left = 0
 	panel_style.corner_radius_top_right = 0
-	panel_style.content_margin_left = 18
-	panel_style.content_margin_right = 18
+	panel_style.border_width_top = 2
+	panel_style.content_margin_left = 16
+	panel_style.content_margin_right = 16
 	panel_style.content_margin_top = 8
 	panel_style.content_margin_bottom = 8
 	var row: HBoxContainer = HBoxContainer.new()
-	row.add_theme_constant_override("separation", 16)
+	row.add_theme_constant_override("separation", 14)
 	panel.add_child(row)
 	var resource_column := VBoxContainer.new()
-	resource_column.custom_minimum_size.x = 202
+	resource_column.custom_minimum_size.x = 206
 	resource_column.size_flags_vertical = Control.SIZE_SHRINK_END
-	resource_column.add_theme_constant_override("separation", 7)
+	resource_column.add_theme_constant_override("separation", 6)
 	row.add_child(resource_column)
 	resources_box = GridContainer.new()
 	resources_box.columns = 3
-	resources_box.add_theme_constant_override("h_separation", 8)
+	resources_box.add_theme_constant_override("h_separation", 6)
 	resources_box.add_theme_constant_override("v_separation", 5)
 	resource_column.add_child(resources_box)
 	var resource_rule := HSeparator.new()
 	var resource_line := StyleBoxLine.new()
-	resource_line.color = HUD_BRASS
+	resource_line.color = HUD_BRASS.darkened(0.25)
 	resource_rule.add_theme_stylebox_override("separator", resource_line)
 	resource_column.add_child(resource_rule)
-	hand_count_label = _label("", 13, Color("c6b29b"))
+	hand_count_label = _label("", 13, Color("d2be9f"))
 	hand_count_label.tooltip_text = "I 查看卡牌"
 	resource_column.add_child(hand_count_label)
 	var hud_status_title := _label("状态", 12, COLORS["gold"] as Color)
 	resource_column.add_child(hud_status_title)
 	hud_status_box = HFlowContainer.new()
-	hud_status_box.add_theme_constant_override("h_separation", 7)
+	hud_status_box.add_theme_constant_override("h_separation", 6)
 	hud_status_box.add_theme_constant_override("v_separation", 3)
 	resource_column.add_child(hud_status_box)
 	var hand_column: VBoxContainer = VBoxContainer.new()
 	hand_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hand_column.add_theme_constant_override("separation", 6)
+	hand_column.add_theme_constant_override("separation", 5)
 	row.add_child(hand_column)
-	action_hint_label = _label("", 15, HUD_PAPER)
+	var hint_bar := PanelContainer.new()
+	hint_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var hint_style := _style_box(Color("241d19"), HUD_BRASS.darkened(0.22), 4, 1)
+	hint_style.content_margin_left = 14.0
+	hint_style.content_margin_right = 14.0
+	hint_style.content_margin_top = 3.0
+	hint_style.content_margin_bottom = 3.0
+	hint_bar.add_theme_stylebox_override("panel", hint_style)
+	hand_column.add_child(hint_bar)
+	action_hint_label = _label("", 14, HUD_PAPER)
 	action_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	action_hint_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	hand_column.add_child(action_hint_label)
+	hint_bar.add_child(action_hint_label)
 	var scroll: ScrollContainer = ScrollContainer.new()
 	hand_scroll = scroll
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
@@ -776,6 +856,7 @@ func _build_hand_band() -> Control:
 	hand_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hand_box.alignment = BoxContainer.ALIGNMENT_CENTER
 	hand_box.add_theme_constant_override("separation", 8)
+	hand_box.sort_children.connect(_arrange_fan, CONNECT_DEFERRED)
 	scroll.add_child(hand_box)
 	var end_column: VBoxContainer = VBoxContainer.new()
 	end_column.custom_minimum_size.x = 202
@@ -784,15 +865,18 @@ func _build_hand_band() -> Control:
 	row.add_child(end_column)
 	skills_button = Button.new()
 	skills_button.text = "技能"
+	skills_button.icon = load("res://assets/third_party/lucide/sparkles.svg") as Texture2D
 	skills_button.custom_minimum_size.y = 40
 	_style_table_button(skills_button)
 	skills_button.pressed.connect(_toggle_drawer.bind("combat"))
 	end_column.add_child(skills_button)
 	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 6)
 	end_column.add_child(actions)
-	for item: Array in [["market", "商店"], ["log", "战报"]]:
+	for item: Array in [["market", "商店", "shopping-bag"], ["log", "战报", "scroll-text"]]:
 		var button := Button.new()
 		button.text = String(item[1])
+		button.icon = load("res://assets/third_party/lucide/%s.svg" % String(item[2])) as Texture2D
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		button.add_theme_font_size_override("font_size", int(12.0 * float(settings.get("text_scale", 1.0))))
 		button.pressed.connect(_toggle_drawer.bind(String(item[0])))
@@ -802,13 +886,16 @@ func _build_hand_band() -> Control:
 	end_turn_button.text = "结束回合"
 	end_turn_button.custom_minimum_size.y = 44
 	end_turn_button.add_theme_font_override("font", _hud_heading_font())
-	end_turn_button.add_theme_stylebox_override("normal", _style_box(Color("d6ad76"), HUD_PAPER, 4, 1))
-	end_turn_button.add_theme_stylebox_override("hover", _style_box(HUD_PAPER, Color("fff0d1"), 4, 1))
-	end_turn_button.add_theme_stylebox_override("pressed", _style_box(Color("b48452"), HUD_BRASS, 4, 1))
-	end_turn_button.add_theme_stylebox_override("disabled", _style_box(Color("2b221b"), Color("5b4837"), 4, 1))
-	end_turn_button.add_theme_stylebox_override("focus", _style_box(Color.TRANSPARENT, Color("fff1c9"), 4, 2))
+	var end_normal := _style_box(Color("dfa866"), Color("ffe8bd"), 6, 1)
+	end_normal.shadow_size = 6
+	end_normal.shadow_color = Color(0.0, 0.0, 0.0, 0.45)
+	end_turn_button.add_theme_stylebox_override("normal", end_normal)
+	end_turn_button.add_theme_stylebox_override("hover", _style_box(Color("f4cc92"), Color("fff3d6"), 6, 2))
+	end_turn_button.add_theme_stylebox_override("pressed", _style_box(Color("b48148"), HUD_BRASS, 6, 1))
+	end_turn_button.add_theme_stylebox_override("disabled", _style_box(Color("28201a"), Color("554334"), 6, 1))
+	end_turn_button.add_theme_stylebox_override("focus", _style_box(Color.TRANSPARENT, Color("fff1c9"), 6, 2))
 	for color_name: String in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
-		end_turn_button.add_theme_color_override(color_name, Color("221a13"))
+		end_turn_button.add_theme_color_override(color_name, Color("1f160f"))
 	end_turn_button.add_theme_color_override("font_disabled_color", COLORS["muted"] as Color)
 	end_turn_button.pressed.connect(_submit_end_turn)
 	end_column.add_child(end_turn_button)
@@ -831,6 +918,8 @@ func _refresh_match_ui() -> void:
 	_refresh_blocking_modal()
 	board_view.set_match_state(state)
 	_refresh_area_panel()
+	_sync_equip_dock_visibility()
+	_sync_targeting_arrow(false)
 	_refresh_turn_phase()
 	board_view.queue_redraw()
 	if bool(state.get("finished")):
@@ -928,6 +1017,8 @@ func _refresh_resources() -> void:
 func _refresh_statuses() -> void:
 	_clear_children(status_box)
 	_clear_children(hud_status_box)
+	if dock_status_box != null:
+		_clear_children(dock_status_box)
 	var human: Dictionary = state.call("player", 0) as Dictionary
 	var statuses: Dictionary = human.get("statuses", {}) as Dictionary
 	for status_id: String in statuses:
@@ -937,49 +1028,100 @@ func _refresh_statuses() -> void:
 		var color := _status_color(status_id)
 		status_box.add_child(_status_chip(_status_icon(status_id), value, tip, color))
 		hud_status_box.add_child(_status_chip(_status_icon(status_id), value, tip, color))
+		if dock_status_box != null:
+			dock_status_box.add_child(_status_chip(_status_icon(status_id), value, tip, color))
 	var modifiers: Dictionary = human.get("modifiers", {}) as Dictionary
 	for modifier_id: String in modifiers:
 		var modifier_name: String = "祈祷" if modifier_id == "free_cast" else "回声"
 		var modifier_description: String = "下一张牌费用为0。" if modifier_id == "free_cast" else "下一张伤害牌额外造成1点伤害。"
-		var modifier_chip := _status_chip("res://assets/third_party/lucide/sparkles.svg", modifier_name, modifier_description, COLORS["gold"] as Color)
-		status_box.add_child(modifier_chip)
+		status_box.add_child(_status_chip("res://assets/third_party/lucide/sparkles.svg", modifier_name, modifier_description, COLORS["gold"] as Color))
 		hud_status_box.add_child(_status_chip("res://assets/third_party/lucide/sparkles.svg", modifier_name, modifier_description, COLORS["gold"] as Color))
+		if dock_status_box != null:
+			dock_status_box.add_child(_status_chip("res://assets/third_party/lucide/sparkles.svg", modifier_name, modifier_description, COLORS["gold"] as Color))
 	if int(human.get("flash", 0)) > 0:
 		var flash_value := "闪光 ×%d" % int(human.get("flash", 0))
 		var flash_tip := "免疫混乱；每回合第一张攻击牌伤害+1，且不获得隐匿攻击增益。"
 		status_box.add_child(_status_chip("res://assets/third_party/lucide/sparkles.svg", flash_value, flash_tip, COLORS["gold"] as Color))
 		hud_status_box.add_child(_status_chip("res://assets/third_party/lucide/sparkles.svg", flash_value, flash_tip, COLORS["gold"] as Color))
-	if status_box.get_child_count() == 0:
+		if dock_status_box != null:
+			dock_status_box.add_child(_status_chip("res://assets/third_party/lucide/sparkles.svg", flash_value, flash_tip, COLORS["gold"] as Color))
+	var has_statuses := status_box.get_child_count() > 0
+	if dock_status_box != null:
+		dock_status_box.visible = has_statuses
+	if dock_status_divider != null:
+		dock_status_divider.visible = has_statuses
+	if not has_statuses:
 		var empty_label: Label = _label("无状态效果", 13, COLORS["muted"] as Color)
 		status_box.add_child(empty_label)
 		var hud_empty: Label = _label("无", 12, COLORS["muted"] as Color)
 		hud_status_box.add_child(hud_empty)
 
 
+func _make_equipment_slot_button(slot: String, equipment: Dictionary, durability: Dictionary, compact: bool) -> Button:
+	var slot_name := {"weapon": "武器", "armor": "防具", "accessory": "饰品"}.get(slot, slot) as String
+	var slot_icon := {"weapon": "swords", "armor": "shield", "accessory": "sparkles"}.get(slot, "shield") as String
+	var card_id := String(equipment.get(slot, ""))
+	var row := CardInspectButtonScript.new()
+	row.custom_minimum_size.y = 36 if compact else 44
+	row.focus_mode = Control.FOCUS_NONE
+	row.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	row.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	row.clip_text = false
+	row.add_theme_font_size_override("font_size", int((12.0 if compact else 13.0) * float(settings.get("text_scale", 1.0))))
+	if card_id.is_empty():
+		row.disabled = true
+		row.text = tr("%s · 空") % tr(slot_name)
+		row.icon = load("res://assets/third_party/lucide/%s.svg" % slot_icon) as Texture2D
+		row.add_theme_constant_override("icon_max_width", 14)
+		var empty_style := _style_box(Color(0.09, 0.075, 0.07, 0.72), Color(0.28, 0.23, 0.19, 0.65), 6, 1)
+		empty_style.content_margin_left = 8.0
+		empty_style.content_margin_right = 8.0
+		empty_style.content_margin_top = 4.0
+		empty_style.content_margin_bottom = 4.0
+		row.add_theme_stylebox_override("disabled", empty_style)
+		row.add_theme_color_override("font_disabled_color", Color("b2aaa1"))
+	else:
+		var definition: Dictionary = state.call("equipped_definition", 0, slot) as Dictionary
+		var durability_state: Dictionary = durability.get(slot, {}) as Dictionary
+		var current := int(durability_state.get("current", -1))
+		var maximum := int(durability_state.get("maximum", -1))
+		var durability_text := tr("耐久 ∞") if maximum < 0 else tr("耐久 %d/%d") % [current, maximum]
+		var badge := _card_identity_badge(definition)
+		var item_name := tr(String(definition.get("name", card_id)))
+		row.text = "%s · %s\n%s%s" % [tr(slot_name), item_name, (badge + " · ") if not badge.is_empty() else "", durability_text]
+		row.tooltip_text = "%s\n%s\n%s" % [_card_identity_text(definition), durability_text, String(definition.get("source_text", definition.get("description", "")))]
+		row.set_card_preview(definition, badge, durability_text, float(settings.get("text_scale", 1.0)))
+		if row.icon == null:
+			row.icon = load("res://assets/third_party/lucide/%s.svg" % slot_icon) as Texture2D
+		row.add_theme_constant_override("icon_max_width", 26 if compact else 32)
+		var active_style := _style_box(Color("2c2119"), COLORS["gold"] as Color, 6, 1)
+		active_style.border_width_left = 3
+		active_style.content_margin_left = 8.0
+		active_style.content_margin_right = 8.0
+		active_style.content_margin_top = 4.0
+		active_style.content_margin_bottom = 4.0
+		var hover_style := active_style.duplicate() as StyleBoxFlat
+		hover_style.bg_color = Color("3d2e22")
+		hover_style.border_color = Color("ffe4a3")
+		row.add_theme_stylebox_override("normal", active_style)
+		row.add_theme_stylebox_override("hover", hover_style)
+		row.add_theme_stylebox_override("pressed", active_style)
+		row.add_theme_color_override("font_color", HUD_PAPER)
+		row.add_theme_color_override("font_hover_color", Color("fff4dc"))
+	return row
+
+
 func _refresh_equipment() -> void:
 	_clear_children(equipment_box)
+	if dock_equipment_box != null:
+		_clear_children(dock_equipment_box)
 	var human: Dictionary = state.call("player", 0) as Dictionary
 	var equipment: Dictionary = human.get("equipment", {}) as Dictionary
 	var durability: Dictionary = human.get("equipment_durability", {}) as Dictionary
 	for slot: String in ["weapon", "armor", "accessory"]:
-		var slot_name := {"weapon": "武器", "armor": "防具", "accessory": "饰品"}.get(slot, slot) as String
-		var card_id := String(equipment.get(slot, ""))
-		var row := CardInspectButtonScript.new()
-		row.custom_minimum_size.y = 42
-		row.disabled = true
-		if card_id.is_empty():
-			row.text = "%s · 空" % slot_name
-		else:
-			var definition: Dictionary = state.call("equipped_definition", 0, slot) as Dictionary
-			var durability_state: Dictionary = durability.get(slot, {}) as Dictionary
-			var current := int(durability_state.get("current", -1))
-			var maximum := int(durability_state.get("maximum", -1))
-			var durability_text := "耐久 ∞" if maximum < 0 else "耐久 %d/%d" % [current, maximum]
-			var badge := _card_identity_badge(definition)
-			row.text = "%s · %s%s\n%s" % [slot_name, (badge + " · ") if not badge.is_empty() else "", String(definition.get("name", card_id)), durability_text]
-			row.tooltip_text = "%s\n%s\n%s" % [_card_identity_text(definition), durability_text, String(definition.get("source_text", definition.get("description", "")))]
-			row.set_card_preview(definition, badge, durability_text, float(settings.get("text_scale", 1.0)))
-		equipment_box.add_child(row)
+		equipment_box.add_child(_make_equipment_slot_button(slot, equipment, durability, false))
+		if dock_equipment_box != null:
+			dock_equipment_box.add_child(_make_equipment_slot_button(slot, equipment, durability, true))
 
 
 func _refresh_opponents() -> void:
@@ -989,7 +1131,7 @@ func _refresh_opponents() -> void:
 	for player_id: int in range(1, 4):
 		var opponent: Dictionary = state.call("player", player_id) as Dictionary
 		var row: Button = Button.new()
-		row.custom_minimum_size = Vector2(112, 42)
+		row.custom_minimum_size = Vector2(138, 48)
 		_style_table_button(row, true)
 		row.add_theme_font_size_override("font_size", int(13.0 * float(settings.get("text_scale", 1.0))))
 		var alive := bool(opponent.get("alive", false))
@@ -998,13 +1140,42 @@ func _refresh_opponents() -> void:
 		var flash_text := " · 闪光 %d" % int(opponent.get("flash", 0)) if int(opponent.get("flash", 0)) > 0 else ""
 		var status_text := _opponent_status_marks(opponent)
 		var name_text := tr(String(opponent.get("name", "")))
-		var health_text := tr("生命 %d/%d") % [int(opponent.get("health", 0)), int(opponent.get("max_health", 0))]
-		row.text = "%s\n%s" % [name_text, health_text] if alive else "%s\n%s" % [name_text, tr("已淘汰")]
+		var hp := int(opponent.get("health", 0))
+		var max_hp := maxi(1, int(opponent.get("max_health", 1)))
+		var health_text := tr("生命 %d/%d") % [hp, max_hp]
+		var marks_inline := ""
+		row.text = "%s\n%s%s" % [name_text, health_text, marks_inline] if alive else "%s\n%s" % [name_text, tr("已淘汰")]
 		if is_acting:
-			row.text = "%s\n%s" % [tr("%s · 行动中") % name_text, health_text]
-			row.add_theme_stylebox_override("normal", _style_box(Color("453323"), COLORS["gold"] as Color, 4, 1))
-			row.add_theme_stylebox_override("hover", _style_box(Color("56412c"), COLORS["gold"] as Color, 4, 2))
+			row.text = "%s\n%s%s" % [tr("%s · 行动中") % name_text, health_text, marks_inline]
+			var acting_style := _style_box(Color("453120"), COLORS["gold"] as Color, 6, 2)
+			acting_style.shadow_size = 0
+			acting_style.shadow_color = Color(0.88, 0.72, 0.31, 0.28)
+			row.add_theme_stylebox_override("normal", acting_style)
+			row.add_theme_stylebox_override("hover", _style_box(Color("563e28"), Color("ffe39b"), 6, 2))
+		elif alive and float(hp) / float(max_hp) <= 0.35:
+			row.add_theme_stylebox_override("normal", _style_box(Color("2d1919"), Color("9e4a47"), 6, 1))
 		row.add_theme_color_override("font_color", status_color)
+		for style_name: String in ["normal", "pressed", "hover", "disabled"]:
+			var compact_style := row.get_theme_stylebox(style_name).duplicate() as StyleBoxFlat
+			compact_style.content_margin_top = 1
+			compact_style.content_margin_bottom = 6
+			compact_style.content_margin_left = 6
+			compact_style.content_margin_right = 6
+			row.add_theme_stylebox_override(style_name, compact_style)
+		if alive:
+			_health_line(row, hp, max_hp)
+			if not status_text.is_empty() or not flash_text.is_empty():
+				var badge := _label(status_text.strip_edges() + (" ✦" if not flash_text.is_empty() else ""), 12, HUD_PAPER)
+				badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				badge.add_theme_stylebox_override("normal", _style_box(Color("303940"), Color("52616d"), 4, 1))
+				var capsule := badge.get_theme_stylebox("normal") as StyleBoxFlat
+				capsule.set_content_margin_all(3)
+				row.add_child(badge)
+				badge.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT, Control.PRESET_MODE_MINSIZE)
+				badge.position.x -= 8
+				var reserve := badge.get_combined_minimum_size().x + 9
+				for style_name: String in ["normal", "pressed", "hover"]:
+					(row.get_theme_stylebox(style_name) as StyleBoxFlat).content_margin_right = reserve
 		row.tooltip_text = "点击查看最近5张公开出牌"
 		if not status_text.is_empty():
 			row.tooltip_text += "\n" + status_text.strip_edges()
@@ -1012,6 +1183,24 @@ func _refresh_opponents() -> void:
 			row.tooltip_text += "\n" + flash_text
 		row.pressed.connect(_show_player_history.bind(player_id))
 		opponents_box.add_child(row)
+
+
+func _health_line(parent: Control, hp: int, maximum: int) -> void:
+	var track := ColorRect.new()
+	track.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	track.color = Color("503439")
+	parent.add_child(track)
+	track.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	track.offset_left = 6
+	track.offset_right = -6
+	track.offset_top = -6
+	track.offset_bottom = -3
+	var fill := ColorRect.new()
+	fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fill.color = Color("ec766b") if hp * 3 <= maximum else Color("8cc7a0")
+	track.add_child(fill)
+	fill.anchor_right = clampf(float(hp) / maxi(1, maximum), 0.0, 1.0)
+	fill.anchor_bottom = 1
 
 
 func _opponent_status_marks(opponent: Dictionary) -> String:
@@ -1065,7 +1254,7 @@ func _refresh_hand() -> void:
 		var playable := _has_definition_command(legal, MatchCommandScript.PLAY_CARD, card_id)
 		var range_preview_available := String(definition.get("category", "")) == "attack" and _required_actor_id() == 0
 		button.disabled = not playable and not range_preview_available
-		button.modulate = Color.WHITE if not button.disabled else Color(0.80, 0.82, 0.86)
+		button.modulate = Color.WHITE if playable else (Color(0.88, 0.88, 0.90) if not button.disabled else Color(0.58, 0.58, 0.62, 0.90))
 		button.set_meta("card_id", card_id)
 		var selected_card: bool = false
 		for target_command: Dictionary in selected_target_commands:
@@ -1073,7 +1262,12 @@ func _refresh_hand() -> void:
 			if String(target_command.get("type", "")) == MatchCommandScript.PLAY_CARD and String(target_payload.get("card_id", "")) == card_id:
 				selected_card = true
 				break
-		button.set_pose(deg_to_rad(clampf(float(card_index) - float(display_hand.size() - 1) * 0.5, -4.0, 4.0) * 1.2), selected_card, bool(settings.get("reduced_motion", false)))
+		var fan := clampf((card_index - (display_hand.size() - 1) * 0.5) / 3.0, -1.0, 1.0)
+		button.set_pose(deg_to_rad(fan * 2.4), selected_card, bool(settings.get("reduced_motion", false)))
+		button.mouse_entered.connect(_arrange_fan.bind(button))
+		button.mouse_exited.connect(_arrange_fan)
+		button.focus_entered.connect(_arrange_fan.bind(button))
+		button.focus_exited.connect(_arrange_fan)
 		button.pressed.connect(_select_card.bind(card_id))
 		button.gui_input.connect(_on_hand_card_input.bind(button))
 		hand_box.add_child(button)
@@ -1082,6 +1276,16 @@ func _refresh_hand() -> void:
 			audio_feedback.play_draw()
 		if not bool(settings.get("reduced_motion", false)):
 			_animate_new_cards.call_deferred(newly_drawn)
+
+
+func _arrange_fan(raised: HandCard = null) -> void:
+	if not is_instance_valid(hand_box) or not hand_box.is_inside_tree():
+		return
+	for card: HandCard in hand_box.get_children():
+		var shift := 0.0
+		if raised != null and absi(card.get_index() - raised.get_index()) == 1:
+			shift = signf(card.get_index() - raised.get_index()) * 7.0
+		card.arrange(shift, raised == null)
 
 
 func _animate_new_cards(card_ids: Array[String]) -> void:
@@ -1152,10 +1356,21 @@ func _queue_play_visual(event: Dictionary) -> void:
 		var copied_definition: Dictionary = catalog.call("resolve_card", copied_id) if not copied_id.is_empty() else {}
 		battle_board.show_card_activation(payload, copied_definition if not copied_definition.is_empty() else definition)
 	var actor: Dictionary = state.call("player", player_id) as Dictionary
+	var cat_accent: Color = HandCardScript.CATEGORY_COLORS.get(String(definition.get("category", "skill")), COLORS["gold"]) as Color
+	var lp_style := _style_box(Color("241a15"), HUD_BRASS, 6, 1)
+	lp_style.border_width_left = 4
+	lp_style.border_color = cat_accent
+	lp_style.shadow_size = 8
+	lp_style.shadow_color = Color(0.0, 0.0, 0.0, 0.50)
+	last_play_button.add_theme_stylebox_override("normal", lp_style)
 	last_play_button.text = "%s · %s" % [String(actor.get("name", "")), String(definition.get("name", card_id))]
 	last_play_button.tooltip_text = "点击查看最近5张公开出牌"
 	last_play_button.call("set_card_preview", definition, _card_identity_badge(definition), _range_text(definition, player_id), float(settings.get("text_scale", 1.0)))
 	last_play_button.show()
+	if not bool(settings.get("reduced_motion", false)):
+		last_play_button.modulate = Color(1.35, 1.25, 1.05, 1.0)
+		var lp_tween := create_tween().bind_node(last_play_button)
+		lp_tween.tween_property(last_play_button, "modulate", Color.WHITE, 0.28).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
 	if battle_board != null and battle_board.announce_signature_card(String(actor.get("name", "")), definition):
 		return
 	var origin := board_view.get_global_rect().get_center()
@@ -1183,6 +1398,7 @@ func _animate_played_cards() -> void:
 	while not pending_card_visuals.is_empty():
 		var visual: Dictionary = pending_card_visuals.pop_front() as Dictionary
 		var definition: Dictionary = catalog.call("resolve_card", String(visual["card_id"])) as Dictionary
+		var accent: Color = HandCardScript.CATEGORY_COLORS.get(String(definition.get("category", "skill")), COLORS["gold"]) as Color
 		var reveal := Control.new()
 		reveal.name = "PlayedCardReveal"
 		reveal.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1191,12 +1407,16 @@ func _animate_played_cards() -> void:
 		var actor: Dictionary = state.call("player", int(visual["player_id"])) as Dictionary
 		var caption_panel := PanelContainer.new()
 		caption_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		caption_panel.custom_minimum_size = Vector2(320, 30)
-		var caption_style := StyleBoxFlat.new()
-		caption_style.bg_color = COLORS["surface"] as Color
+		caption_panel.custom_minimum_size = Vector2(320, 32)
+		var caption_style := _style_box(Color("1a120f"), accent, 6, 2)
+		caption_style.content_margin_top = 3.0
+		caption_style.content_margin_bottom = 3.0
+		caption_style.shadow_size = 10
+		caption_style.shadow_color = Color(accent.r, accent.g, accent.b, 0.42)
 		caption_panel.add_theme_stylebox_override("panel", caption_style)
 		reveal.add_child(caption_panel)
-		var caption := _label(String(actor.get("name", "")), 17, COLORS["ink"] as Color)
+		var caption := _label(String(actor.get("name", "")), 17, Color("fff3dc"))
+		caption.add_theme_font_override("font", _hud_heading_font())
 		caption.name = "PlayedBy"
 		var target_id := int(visual["target_id"])
 		if target_id >= 0:
@@ -1211,7 +1431,7 @@ func _animate_played_cards() -> void:
 		card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		card.focus_mode = Control.FOCUS_NONE
 		card.configure(definition, _card_identity_badge(definition), _cost_text(definition), _range_text(definition, int(visual["player_id"])), false, float(settings.get("text_scale", 1.0)), true)
-		card.position.y = 30
+		card.position.y = 34
 		reveal.add_child(card)
 		await get_tree().process_frame
 		if not is_instance_valid(layer) or layer != card_motion_layer or not is_instance_valid(reveal):
@@ -1219,19 +1439,42 @@ func _animate_played_cards() -> void:
 		card.size = card.custom_minimum_size
 		var board_rect := board_view.get_global_rect()
 		var playfield_right: float = float(board_view.call("playfield_right")) + board_rect.position.x
-		var available := Vector2(maxf(0.0, board_rect.end.x - playfield_right - 20), board_rect.size.y - 58)
-		var factor := minf(1.0, minf(available.x / 320.0, available.y / (card.size.y + 30)))
+		var available := Vector2(maxf(0.0, board_rect.end.x - playfield_right - 20), board_rect.size.y - 62)
+		var factor := minf(1.0, minf(available.x / 320.0, available.y / (card.size.y + 34)))
 		reveal.scale = Vector2.ONE * factor
-		var destination := Vector2(playfield_right + 10 + (available.x - 320 * factor) * 0.5, board_rect.position.y + 54) - layer.global_position
+		var destination := Vector2(playfield_right + 10 + (available.x - 320 * factor) * 0.5, board_rect.position.y + 56) - layer.global_position
 		reveal.position = destination
-		if not bool(settings.get("reduced_motion", false)):
+		if bool(settings.get("reduced_motion", false)):
+			await get_tree().create_timer(PLAY_REVEAL_SECONDS).timeout
+		else:
 			reveal.position = visual["source"] as Vector2 - layer.global_position
+			reveal.scale = Vector2.ONE * (factor * 0.62)
+			reveal.rotation = -0.09
 			reveal.modulate.a = 0.0
 			var entrance := create_tween().set_parallel(true)
-			entrance.set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
-			entrance.tween_property(reveal, "position", destination, 0.20)
-			entrance.tween_property(reveal, "modulate:a", 1.0, 0.15)
-		await get_tree().create_timer(PLAY_REVEAL_SECONDS).timeout
+			entrance.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+			entrance.tween_property(reveal, "position", destination, 0.18)
+			entrance.tween_property(reveal, "scale", Vector2.ONE * factor, 0.18)
+			entrance.tween_property(reveal, "rotation", 0.0, 0.18)
+			entrance.tween_property(reveal, "modulate:a", 1.0, 0.11)
+			var card_center := destination + Vector2(160.0, 34.0 + card.size.y * 0.45) * factor
+			var vfx: CardCastVfxScript = CardCastVfxScript.new()
+			layer.add_child(vfx)
+			vfx.spawn_burst(card_center, accent, 210.0, 84.0 * factor)
+			var battle_board := board_view as BoardView3D
+			if battle_board != null:
+				var focus_seat := target_id if target_id >= 0 else int(visual["player_id"])
+				var board_target := board_rect.position + battle_board.player_screen_chest(focus_seat) - layer.global_position
+				vfx.spawn_arc(visual["source"] as Vector2 - layer.global_position, board_target, accent, 180.0)
+			await get_tree().create_timer(PLAY_REVEAL_SECONDS - 0.16).timeout
+			if not is_instance_valid(layer) or layer != card_motion_layer or not is_instance_valid(reveal):
+				return
+			var exit_tween := create_tween().set_parallel(true)
+			exit_tween.set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_IN)
+			exit_tween.tween_property(reveal, "position", destination + Vector2(0.0, -14.0), 0.15)
+			exit_tween.tween_property(reveal, "scale", Vector2.ONE * (factor * 0.94), 0.15)
+			exit_tween.tween_property(reveal, "modulate:a", 0.0, 0.15)
+			await get_tree().create_timer(0.16).timeout
 		if not is_instance_valid(layer) or layer != card_motion_layer or not is_instance_valid(reveal):
 			return
 		reveal.queue_free()
@@ -1332,7 +1575,9 @@ func _refresh_skills() -> void:
 	var passive: Dictionary = staged_character.get("passive", {}) as Dictionary
 	if not passive.is_empty():
 		var passive_button := Button.new()
-		passive_button.custom_minimum_size.y = 58
+		passive_button.custom_minimum_size.y = 50
+		passive_button.add_theme_font_size_override("font_size", int(13 * float(settings.get("text_scale", 1.0))))
+		passive_button.add_theme_color_override("font_disabled_color", Color("c0c9d3"))
 		passive_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		var passive_id := String(passive.get("id", ""))
 		var passive_name := String(passive.get("name", {"q_thunder_blessing": "雷霆祝福", "shya_flash": "闪佑", "ginger_fist": "拳道", "zc_insect": "虫刻"}.get(passive_id, (character_definition.get("passive", {}) as Dictionary).get("name", "被动"))))
@@ -1364,17 +1609,25 @@ func _refresh_skills() -> void:
 			continue
 		displayed_revised_skills[revised_skill_id] = true
 		var usage_text := _skill_usage_text(usage_policy)
+		var runtime_skill: Dictionary = state.call("_skill_definition", 0, skill_id)
+		if not runtime_skill.is_empty():
+			skill = runtime_skill
 		var type_text := _skill_type_text(usage_policy)
+		if skill_id == "lenny_war_song":
+			type_text = _cost_text(skill)
 		var button: Button = Button.new()
+		button.add_theme_font_size_override("font_size", int(14 * float(settings.get("text_scale", 1.0))))
 		button.custom_minimum_size.y = 66
 		button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		var available := _has_definition_command(legal, MatchCommandScript.USE_SKILL, skill_id)
 		available_count += int(available)
 		var availability_text := _skill_availability_text(skill_id, usage_policy, available, in_play_phase)
 		button.text = "%s · %s\n%s\n%s · %s" % [String(usage_policy.get("revised_name", skill.get("name", skill_id))), type_text, availability_text, usage_text, _range_text(skill, 0)]
-		button.icon = load("res://assets/third_party/lucide/sparkles.svg") as Texture2D
 		button.tooltip_text = "%s\n%s" % [availability_text, String(usage_policy.get("source_text", skill.get("description", "")))]
 		button.disabled = not available
+		if available:
+			button.add_theme_stylebox_override("normal", _style_box(Color("36271c"), COLORS["gold"] as Color, 6, 1))
+			button.add_theme_stylebox_override("hover", _style_box(Color("483424"), Color("ffe5a3"), 6, 2))
 		button.pressed.connect(_select_skill.bind(skill_id))
 		skill_box.add_child(button)
 	var definition: Dictionary = state.call("_skill_definition", 0, "q_thunderstorm")
@@ -1390,12 +1643,20 @@ func _refresh_skills() -> void:
 		staged_button.icon = load("res://assets/third_party/lucide/sparkles.svg") as Texture2D
 		staged_button.tooltip_text = "%s\n%s\n暂存技能（provisional）" % [availability_text, String(definition.get("source_text", definition.get("description", "")))]
 		staged_button.disabled = not available
+		if available:
+			staged_button.add_theme_stylebox_override("normal", _style_box(Color("36271c"), COLORS["gold"] as Color, 6, 1))
+			staged_button.add_theme_stylebox_override("hover", _style_box(Color("483424"), Color("ffe5a3"), 6, 2))
 		staged_button.pressed.connect(_select_skill.bind("q_thunderstorm"))
 		skill_box.add_child(staged_button)
 	skills_button.text = "技能 %d" % available_count
 	skills_button.tooltip_text = "当前可主动发动 %d 项技能。点击查看。" % available_count
 	if available_count > 0:
-		skills_button.add_theme_stylebox_override("normal", _style_box(Color("3a3025"), COLORS["primary_hover"] as Color, 4, 1))
+		var active_skill_style := _style_box(Color("3f2e1e"), COLORS["gold"] as Color, 6, 1)
+		active_skill_style.shadow_size = 6
+		active_skill_style.shadow_color = Color(0.88, 0.72, 0.31, 0.28)
+		skills_button.add_theme_stylebox_override("normal", active_skill_style)
+	else:
+		_style_table_button(skills_button)
 
 
 func _skill_availability_text(skill_id: String, policy: Dictionary, available: bool, in_play_phase: bool) -> String:
@@ -1556,17 +1817,22 @@ func _is_frequency_tile_choice() -> bool:
 
 func _preview_board_cell(cell: Vector2i) -> void:
 	if settings_open or modal_layer.visible or area_panel.visible or selected_target_commands.is_empty():
+		_sync_targeting_arrow(false)
 		return
 	if not aimed_cells.is_empty():
 		_preview_aim_cell(cell)
 		return
 	var forecast: Array[Dictionary] = []
+	var locked_target := false
 	for command: Dictionary in selected_target_commands:
 		var payload: Dictionary = command["payload"]
 		var target_id := int(payload.get("target_id", -1))
-		if command["type"] == MatchCommandScript.PLAY_CARD and target_id >= 0 and cell == (state.call("player", target_id) as Dictionary)["position"]:
-			forecast = state.call("displacement_preview", 0, String(payload["card_id"]), target_id)
+		if target_id >= 0 and cell == (state.call("player", target_id) as Dictionary)["position"]:
+			locked_target = true
+			if command["type"] == MatchCommandScript.PLAY_CARD:
+				forecast = state.call("displacement_preview", 0, String(payload["card_id"]), target_id)
 			break
+	_sync_targeting_arrow(locked_target)
 	board_view.set_displacement_preview(forecast)
 	var selected_command := selected_target_commands[0]
 	var payload: Dictionary = selected_command["payload"]
@@ -1582,7 +1848,9 @@ func _preview_board_cell(cell: Vector2i) -> void:
 
 func _preview_aim_cell(cell: Vector2i) -> void:
 	if aimed_cells.is_empty() or settings_open:
+		_sync_targeting_arrow(false)
 		return
+	_sync_targeting_arrow(aimed_cells.has(cell))
 	var affected_cells: Array[Vector2i] = []
 	var affected_players: Array[int] = []
 	var is_suppress := String(catalog.call("logical_card_id", aimed_card_id)) == "suppress_new"
@@ -1609,6 +1877,44 @@ func _preview_aim_cell(cell: Vector2i) -> void:
 	if not affected_cells.is_empty() and is_suppress:
 		var damage: int = int(state.call("suppress_base_damage_preview", 0, aimed_card_id))
 		action_hint_label.text = "压制 · 覆盖 %d 人 · 基础伤害 %d · Esc 取消" % [affected_players.size(), damage]
+
+
+func _sync_targeting_arrow(locked: bool = false) -> void:
+	if targeting_arrow == null or not is_instance_valid(targeting_arrow):
+		return
+	var aiming := not selected_target_commands.is_empty() or not aimed_cells.is_empty()
+	if not aiming or settings_open or bool(settings.get("reduced_motion", false)) or _required_actor_id() != 0 or (modal_layer != null and modal_layer.visible) or (area_panel != null and area_panel.visible) or (detail_drawer != null and detail_drawer.visible):
+		targeting_arrow.set_targeting_arrow(false)
+		return
+	var card_id := aimed_card_id
+	var is_skill := false
+	if card_id.is_empty() and not selected_target_commands.is_empty():
+		var first_cmd: Dictionary = selected_target_commands[0]
+		var first_payload: Dictionary = first_cmd.get("payload", {}) as Dictionary
+		if String(first_cmd.get("type", "")) == MatchCommandScript.USE_SKILL:
+			is_skill = true
+		else:
+			card_id = String(first_payload.get("card_id", ""))
+	var accent: Color = COLORS["gold"] as Color
+	if not card_id.is_empty():
+		var def: Dictionary = catalog.call("resolve_card", card_id) as Dictionary
+		accent = HandCardScript.CATEGORY_COLORS.get(String(def.get("category", "skill")), COLORS["gold"]) as Color
+	var origin := Vector2.ZERO
+	if is_skill and skills_button != null and is_instance_valid(skills_button):
+		origin = skills_button.get_global_rect().get_center() - targeting_arrow.global_position
+	else:
+		if not card_id.is_empty() and hand_box != null:
+			for child: Node in hand_box.get_children():
+				if child is HandCard and String(child.get_meta("card_id", "")) == card_id:
+					var card_ctrl := child as HandCard
+					var card_w := card_ctrl.size.x if card_ctrl.size.x > 1.0 else card_ctrl.custom_minimum_size.x
+					origin = card_ctrl.global_position + Vector2(card_w * 0.5, 16.0) - targeting_arrow.global_position
+					break
+		if origin == Vector2.ZERO and hand_band != null and is_instance_valid(hand_band):
+			var band_rect := hand_band.get_global_rect()
+			origin = band_rect.position + Vector2(band_rect.size.x * 0.5, 16.0) - targeting_arrow.global_position
+	targeting_arrow.set_targeting_arrow(true, origin, accent, locked)
+	targeting_arrow.aim_bounds = board_view.get_global_rect()
 
 
 func _cancel_aim() -> bool:
@@ -1943,7 +2249,10 @@ func _refresh_blocking_modal() -> void:
 			_build_thunderstorm_rank_choice(pending_skill_choice)
 			return
 		modal_description.text = {"q_thunder_guard_offer": "正常摸牌已完成，是否发动【雷佑】？", "q_thunder_guard_category": "选择获得的牌类别", "card_area_choice": "选择范围攻击的结算区域。", "scatter_direction": "选择横向散射方向。", "momentum_direction": "选择目标移动的正交方向。", "k_strategy_card": "选择视为使用的奇异牌", "k_strategy_target": "选择目标", "k_brain_recover": "【巨脑】选择获得上次奇策的模拟牌，或取回全部媒介牌。", "endgame_card": "【终局】选择要当作的牌。", "endgame_target": "选择【终局】的目标。", "barrier_break_card": "【壁垒拆除】选择目标区域中要弃置的牌。", "shya_response_offer": "其他角色响应了 Shya 的牌，是否发动【碎光】赋予1闪光并摸1张？", "shya_break_offer": "是否发动【碎光】，移除目标的全部闪光？", "shya_break_consequence": "【碎光】：选择弃牌或受到等量真实伤害。", "ginger_power_target": "选择舍身突击目标", "ginger_power_reward": "选择追加效果", "zc_frenzy_category": "选择要全部弃置的手牌类别", "zc_frenzy_target": "选择本回合尚未被【狂极】命中的目标", "maddy_explore_choice": "选择【勘探】奖励", "maddy_reclaim_offer": "【开垦】本回合首次造成伤害后可发动：指定3个普通格，回合结束转化。", "maddy_reclaim_tile": "【开垦】选择一个普通格（共需指定3个）。", "na1_foresight_draw": "【远识】选择本次少摸的牌数；每少摸1张获得1枚金币。"}.get(kind, "请选择") as String
-		if skill_id == "signal_frequency":
+		if kind in ["crossfire_source_card", "crossfire_target_card"]:
+			modal_title.text = "交锋"
+			modal_description.text = "弃一张攻击牌比拼攻击力，或不弃牌。败者受到2点伤害，平手时发起者受1点、对手受2点。"
+		elif skill_id == "signal_frequency":
 			modal_title.text = "制频"
 			modal_description.text = {
 				"signal_frequency_medium": "选择置于自己牌堆顶的手牌。",
@@ -2042,6 +2351,11 @@ func _refresh_blocking_modal() -> void:
 					label = tr("%s · %d 张") % [tr(label), int(counts[value])]
 			elif kind == "q_thunder_guard_offer":
 				label = "发动雷佑" if String(value) == "use" else "暂不发动"
+			elif kind in ["crossfire_source_card", "crossfire_target_card"]:
+				label = "不弃牌 · 攻击力 0"
+				if value != "":
+					option_definition = catalog.call("resolve_card", String(value))
+					label = tr("%s %s · 攻击力 %d") % [_card_identity_badge(option_definition), tr(String(option_definition.name)), int(state.call("_crossfire_attack_value", value))]
 			elif kind == "zc_frenzy_category":
 				label = {"attack": "攻击牌", "defense": "防御牌", "奇异": "奇异牌", "equipment": "装备牌"}.get(String(value), String(value)) as String
 			var button := Button.new()
@@ -2125,6 +2439,13 @@ func _refresh_blocking_modal() -> void:
 		confirm.disabled = discard_selected_indices.size() != required_count
 		confirm.pressed.connect(_confirm_discard)
 		modal_actions.add_child(confirm)
+		if human["character_id"] == "lenny":
+			var watch := Button.new()
+			watch.text = "守望 · 按选择顺序放回牌顶"
+			watch.tooltip_text = "守望 · 下次摸牌额外摸1张。"
+			watch.disabled = confirm.disabled
+			watch.pressed.connect(_confirm_discard.bind(true))
+			modal_actions.add_child(watch)
 		return
 	if bool(state.get("finished")):
 		modal_layer.visible = true
@@ -2281,7 +2602,7 @@ func _confirm_skill_discard() -> void:
 	_submit_human_command(command)
 
 
-func _confirm_discard() -> void:
+func _confirm_discard(watch: bool = false) -> void:
 	var pending_discard: Dictionary = state.get("pending_discard") as Dictionary
 	var hand: Array = (state.call("player", 0) as Dictionary).get("hand", []) as Array
 	var card_ids: Array[String] = []
@@ -2289,6 +2610,7 @@ func _confirm_discard() -> void:
 		if index >= 0 and index < hand.size():
 			card_ids.append(String(hand[index]))
 	var command: Dictionary = MatchCommandScript.make(MatchCommandScript.DISCARD_CARDS, 0, {
+		"watch": watch,
 		"request_id": String(pending_discard.get("request_id", "")),
 		"card_ids": card_ids
 	})
@@ -2383,7 +2705,7 @@ func _range_text(definition: Dictionary, player_id: int = -1) -> String:
 	if target == "all_enemies_in_range":
 		var side := range_value * 2 + 1
 		return "周围 %d×%d" % [side, side]
-	if bool(definition.get("ignore_distance", false)) or target == "alive" or (state != null and range_value >= int(state.get("board_size"))):
+	if bool(definition.get("ignore_distance", false)) or (target == "alive" and not definition.has("local_range")) or (state != null and range_value >= int(state.get("board_size"))):
 		return "单体 · 全图"
 	if attack:
 		return ("距离%d · 溅射3×3" if splash else "单体 · 距离%d") % range_value
@@ -2498,6 +2820,9 @@ func _debug_info_text() -> String:
 	var bounds: Rect2i = state.call("active_bounds") as Rect2i
 	var readiness: Dictionary = catalog.call("staged_execution_readiness") as Dictionary
 	var pending_label := "技能弃牌" if not (snapshot.get("pending_skill_discard", {}) as Dictionary).is_empty() else ("弃牌" if not (snapshot.get("pending_discard", {}) as Dictionary).is_empty() else "无")
+	var choice: Dictionary = snapshot.get("pending_skill_choice", {})
+	if not choice.is_empty():
+		pending_label = "%s (#%d)" % [choice.kind, choice.player_id]
 	return "版本 %s\n规则 v%d · 内容 v%d\n种子 %d\n阵容 %s\n棋盘 %dx%d · 崩坠 %d\n胜因 %s\n命令数 %d\n待处理 %s · provisional %d\n暂存牌：可映射 %d/%d" % [
 		String(ProjectSettings.get_setting("application/config/version", "未知")),
 		int(rules.get("version", 0)),
@@ -2700,29 +3025,49 @@ func _hud_heading_font() -> FontVariation:
 
 func _resource_chip(title: String, value: String, color: Color, tooltip: String = "") -> Control:
 	var chip := VBoxContainer.new()
-	chip.custom_minimum_size.x = 40
+	chip.custom_minimum_size.x = 56
 	chip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	chip.add_theme_constant_override("separation", 0)
+	chip.add_theme_constant_override("separation", 2)
 	chip.tooltip_text = tooltip if not tooltip.is_empty() else title
 	var name_label := _label(title, 11, color)
 	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	chip.add_child(name_label)
-	var label := _label(value, 19, COLORS["ink"] as Color)
+	var badge := PanelContainer.new()
+	var badge_style := _style_box(Color("140f0d").lerp(color, 0.14), color.darkened(0.32), 6, 1)
+	badge_style.content_margin_left = 4.0
+	badge_style.content_margin_right = 4.0
+	badge_style.content_margin_top = 1.0
+	badge_style.content_margin_bottom = 1.0
+	if title == "生命":
+		badge_style.content_margin_bottom = 4
+	badge.add_theme_stylebox_override("panel", badge_style)
+	chip.add_child(badge)
+	var label := _label(value, 18, COLORS["ink"] as Color)
 	label.add_theme_font_override("font", _hud_heading_font())
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	chip.add_child(label)
+	badge.add_child(label)
+	if title == "生命":
+		_health_line(label, int(value.get_slice("/", 0)), int(value.get_slice("/", 1)))
 	return chip
 
 
 func _status_chip(icon_path: String, value: String, tooltip: String, color: Color) -> Control:
+	var pill := PanelContainer.new()
+	pill.tooltip_text = tooltip
+	var pill_style := _style_box(color.darkened(0.76), color.darkened(0.15), 10, 1)
+	pill_style.content_margin_left = 7.0
+	pill_style.content_margin_right = 8.0
+	pill_style.content_margin_top = 2.0
+	pill_style.content_margin_bottom = 2.0
+	pill.add_theme_stylebox_override("panel", pill_style)
 	var chip: HBoxContainer = HBoxContainer.new()
-	chip.tooltip_text = tooltip
 	chip.add_theme_constant_override("separation", 4)
-	var icon: TextureRect = _icon_rect(icon_path, 15)
+	pill.add_child(chip)
+	var icon: TextureRect = _icon_rect(icon_path, 13)
 	icon.modulate = color
 	chip.add_child(icon)
-	chip.add_child(_label(value, 12, color))
-	return chip
+	chip.add_child(_label(value, 12, color.lightened(0.15)))
+	return pill
 
 
 func _status_icon(status_id: String) -> String:
@@ -2779,7 +3124,7 @@ func _short_text(value: String, maximum: int) -> String:
 
 
 func _profession_name(profession: String) -> String:
-	return {"vanguard": "先锋", "arcanist": "元素大师", "trickster": "诡术师", "stalker": "猎手", "shooter": "枪手", "assassin": "刺客", "berserker": "狂战士", "ambitionist": "野心家", "adventurer": "冒险家"}.get(profession, "中立") as String
+	return {"vanguard": "先锋", "arcanist": "元素大师", "trickster": "诡术师", "stalker": "猎手", "shooter": "枪手", "assassin": "刺客", "berserker": "狂战士", "ambitionist": "野心家", "adventurer": "冒险家", "guardian": "守护者"}.get(profession, "中立") as String
 
 
 func _has_definition_command(commands: Array[Dictionary], command_type: String, definition_id: String) -> bool:
@@ -2805,6 +3150,7 @@ func _load_json(path: String) -> Dictionary:
 func _clear_screen() -> void:
 	pending_card_visuals.clear()
 	play_visual_running = false
+	targeting_arrow = null
 	card_motion_layer = null
 	if screen_root != null:
 		remove_child(screen_root)

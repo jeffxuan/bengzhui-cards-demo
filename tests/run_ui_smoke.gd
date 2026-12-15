@@ -61,6 +61,23 @@ func _run() -> void:
 			for character_id: String in main.get("CHARACTER_ORDER") as Array:
 				main.call("_select_character", character_id)
 				_check_english_surface(main.get("character_detail_label") as Label)
+		(main.get("settings") as Dictionary)["tutorial_seen"] = true
+		for guardian: String in ["lenny", "aegis"]:
+			main.call("_select_character", guardian)
+			var detail := String((main.get("character_detail_label") as Label).text)
+			_expect(("Guardian" if english_mode else "守护者") in detail, "Guardian class must be localized")
+			start_button.pressed.emit()
+			await process_frame
+			var game: RefCounted = main.get("state")
+			if game.get("profession_choice_pending"):
+				main.call("_submit_profession_choice", "")
+			await process_frame
+			_expect(game.players[0].character_id == guardian and (main.get("skills_button") as Button).text.ends_with("1"), guardian + " must start with its own active skill")
+			var model: Node3D = main.board_view.player_models[0]
+			_expect(model.scene_file_path.ends_with("Knight.glb"), guardian + " must use the knight")
+			main.call("_show_character_select")
+			await process_frame
+			start_button = main.get("start_button")
 		main.call("_select_character", "k")
 		_expect(armor_label in String((main.get("character_detail_label") as Label).text), "K's starting armor must be visible in character selection at %s." % str(viewport_size))
 		var roster: Array[String] = main.call("_match_roster", "k", 4603) as Array[String]

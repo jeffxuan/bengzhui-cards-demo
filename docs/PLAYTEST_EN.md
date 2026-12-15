@@ -1,14 +1,14 @@
 # Collapse: Card Arena — Playtest Guide
 
-A single-player tactical card arena made with Godot 4.6.3. Choose one of 8 characters and face 3 AI opponents. This is a development playtest; balance and some complex effects are still being refined.
+A single-player tactical card arena made with Godot 4.6.3. Choose one of 10 characters and face 3 AI opponents. This is a development playtest; balance and some complex effects are still being refined.
 
-Download the current Windows or macOS build from the [v0.1.0-dev.9-playtest.2 release](https://github.com/jeffxuan/bengzhui-cards-demo/releases/tag/v0.1.0-dev.9-playtest.2). Use the [GitHub Discussions feedback hub](https://github.com/jeffxuan/bengzhui-cards-demo/discussions) for rules and experience feedback.
+Download the current Windows or macOS build from the [v0.1.0-dev.9-playtest.3 release](https://github.com/jeffxuan/bengzhui-cards-demo/releases/tag/v0.1.0-dev.9-playtest.3). Use the [GitHub Discussions feedback hub](https://github.com/jeffxuan/bengzhui-cards-demo/discussions) for rules and experience feedback.
 
 ## Language
 
 Open Settings (设置), then select English under Language / 语言. Your choice is saved. You can change languages during a match without restarting it.
 
-The published dev.8 packages include the language switch and the complete English content pass. Older packages may not be compatible with current saves.
+Choose the -en.zip package for English on first launch. Saved language preferences take priority. Older packages may not be compatible with current saves.
 
 ## How to play
 

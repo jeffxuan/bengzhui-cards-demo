@@ -303,6 +303,7 @@ func _choose_discard_command(state: RefCounted, actor_id: int, payload: Dictiona
 	for entry: Dictionary in scored.slice(0, mini(required_count, scored.size())):
 		selected.append(String(entry.get("id", "")))
 	return MatchCommandScript.make(MatchCommandScript.DISCARD_CARDS, actor_id, {
+		"watch": state.players[actor_id]["character_id"] == "lenny" and request.get("reason_id") != "end_turn",
 		"request_id": String(payload.get("request_id", "")),
 		"card_ids": selected
 	})

@@ -16,6 +16,8 @@ func _init() -> void:
 	rules = JSON.parse_string(FileAccess.get_file_as_string("res://rules/match_rules.json")) as Dictionary
 	catalog = ContentCatalogScript.new()
 	_test_content_contract()
+	_test_guardians()
+	_test_broad_axe_clash()
 	_test_revised_events()
 	_test_terrain_events()
 	_test_recovery_events()
@@ -2364,6 +2366,78 @@ func _test_signal_collapsed_area_passive() -> void:
 	confusion_state.call("_begin_turn")
 	var signal_match_flags: Dictionary = (confusion_state.call("player", 0) as Dictionary).get("match_flags", {}) as Dictionary
 	_expect(not signal_match_flags.has("signal_collapsed_turns") and not signal_match_flags.has("signal_collapsed_confusion_applied"), "Returning to the active board must reset Signal's collapsed-area stay tracking.")
+
+
+func _test_broad_axe_clash() -> void:
+	var state := _state(["aegis", "signal", "na1", "shya"], 1797238424043)
+	state.players[0].position = Vector2i(9, 5)
+	state.players[0].hand = ["crossfire_new#003", "slash_new#001"]
+	state.players[1].position = Vector2i(9, 6)
+	state.players[2].position = Vector2i(7, 5)
+	state.players[2].hand = []
+	state.players[3].position = Vector2i(1, 12)
+	state.call("_equip", 0, "broad_axe_new#001")
+	var targets: Array[int] = []
+	var duel: Dictionary = {}
+	for cmd: Dictionary in state.legal_commands(0):
+		if cmd.payload.get("card_id") == "crossfire_new#003":
+			targets.append(cmd.payload.target_id)
+			if cmd.payload.target_id == 2:
+				duel = cmd
+	_expect(targets == [1, 2], "Broad Axe Clash must offer real opponents inside movement range")
+	_expect(_find_command(state, MatchCommandScript.PLAY_CARD, "slash_new#001").get("payload", {}).get("target_id") == -1, "Ordinary Broad Axe attacks remain area attacks")
+	if duel.is_empty():
+		return
+	_expect(state.submit_command(duel) and _submit_current_choice(state, 0, ""), "Clash must allow passing")
+	_expect(state.pending_skill_choice.get("player_id") == 2, "Clash must hand off to Na1")
+	var answer := AIControllerScript.new().choose_command(state, 2)
+	_expect(not answer.is_empty() and state.submit_command(answer) and state.pending_skill_choice.is_empty(), "AI with no attacks must resolve Clash")
+	_expect(not state.legal_commands(0).is_empty(), "Play must resume after Clash")
+
+
+func _test_guardians() -> void:
+	var state := _state(["lenny", "aegis", "k", "q"], 4603)
+	_expect(state.players[0].name == "莱尼" and state.players[0].profession == "guardian" and state.players[0].mana == 3, "Lenny opening identity")
+	state.players[1].hand = []
+	state.players[0].hand = ["slash_new#001", "iron_body_new#001"]
+	state.call("_request_discard", 0, 2, "self_discard")
+	var watch := MatchCommandScript.make(MatchCommandScript.DISCARD_CARDS, 0, {"request_id": state.pending_discard.request_id, "card_ids": state.players[0].hand.duplicate(), "watch": true})
+	_expect(state.submit_command(watch) and state.players[0].discard.is_empty() and state.players[0].common_discard.is_empty(), "Watch must move cards, not duplicate them")
+	var song := _find_command(state, MatchCommandScript.USE_SKILL, "lenny_war_song")
+	_expect(not song.is_empty() and state.submit_command(song), "War Song must reach another starting seat")
+	_expect(state.players[0].mana == 2 and state.players[1].hand == ["slash_new#001", "iron_body_new#001"] and _find_command(state, MatchCommandScript.USE_SKILL, "lenny_war_song").is_empty(), "War Song cost, limit and Watch order")
+	state.call("_draw_cards", 1, 1)
+	_expect(state.players[1].hand.size() == 3, "Watch must only boost one draw")
+	state = _state(["aegis", "lenny", "k", "q"], 4604)
+	_expect(state.players[0].name == "盾卫" and state.players[0].armor == 1 and state.players[0].health == 9, "Aegis starting stats")
+	state.players[0].position = Vector2i(2, 2)
+	state.players[1].position = Vector2i(4, 4)
+	state.players[1].hand = []
+	var before: int = state.players[0].hand.size()
+	var guard: Dictionary = {}
+	for cmd: Dictionary in state.legal_commands(0):
+		if cmd.payload.get("skill_id") == "aegis_guard":
+			_expect(cmd.payload.target_id in [0, 1], "Guard must respect distance 2")
+			if cmd.payload.target_id == 1:
+				guard = cmd
+	_expect(not guard.is_empty() and state.submit_command(guard) and _find_command(state, MatchCommandScript.USE_SKILL, "aegis_guard").is_empty(), "Guard once per turn")
+	state.call("_deal_damage", 1, 2, "normal", 2, true)
+	_expect(state.players[1].health == 6 and state.players[0].health == 8 and state.players[0].armor == 2 and state.players[0].hand.size() == before + 1, "Guardian Oath redirects, draws and stacks with Stand Firm")
+	for first: String in ["aegis", "lenny"]:
+		var roster: Array[String] = [first, "k", "ginger", "signal"]
+		state = MatchStateScript.new(rules, catalog, roster, 4603)
+		var ai := AIControllerScript.new()
+		for step: int in 400:
+			if state.finished:
+				break
+			var legal: Array = state.legal_commands()
+			if legal.is_empty():
+				break
+			var actor := int(legal[0].actor_id)
+			if not state.submit_command(ai.choose_command(state, actor)):
+				break
+			state.drain_events()
+		_expect(state.finished and state.winner_id >= 0, first + " must finish a full AI match")
 
 
 func _state(roster: Array[String], seed: int) -> RefCounted:

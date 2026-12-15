@@ -78,6 +78,8 @@ var trap_tiles: Array[Vector2i] = []
 var poison_mists: Array[Dictionary] = []
 var collapse_in_progress: bool = false
 var planning_pending: Dictionary = {}
+var watch_top: Array[String] = []
+var watch_bonus := false
 var na1_endless_queue: Array[Dictionary] = []
 var signal_frequency_next_giver: int = -1
 
@@ -142,7 +144,8 @@ func targeting_preview(actor_id: int, command_type: String, definition_id: Strin
 		for target_id: int in players.size():
 			var target_position: Vector2i = players[target_id].get("position", Vector2i.ZERO) as Vector2i
 			var includes_self := target_rule == "alive"
-			if (includes_self or target_id != actor_id) and bool(players[target_id].get("alive", false)) and (includes_self or _distance(actor_id, target_id) <= range_limit) and (not line_attack or target_position.x == source.x or target_position.y == source.y):
+			var unrestricted := includes_self and not definition.has("local_range")
+			if (includes_self or target_id != actor_id) and bool(players[target_id].get("alive", false)) and (unrestricted or _distance(actor_id, target_id) <= range_limit) and (not line_attack or target_position.x == source.x or target_position.y == source.y):
 				legal_target_ids.append(target_id)
 	return {"range": range_limit, "cells": cells, "legal_target_ids": legal_target_ids}
 
@@ -151,7 +154,8 @@ func _apply_weapon_targeting(actor_id: int, definition: Dictionary) -> Dictionar
 	if String(definition.get("category", "")) != "attack" or _equipped_logical_id(actor_id, "weapon") != "broad_axe_new":
 		return definition
 	var expanded := definition.duplicate()
-	expanded["target"] = "all_enemies_in_range"
+	# Clash needs one real opponent to submit the second sealed choice.
+	expanded["target"] = "enemy" if definition.get("card_id") == "crossfire_new" else "all_enemies_in_range"
 	expanded["local_range"] = _move_range(actor_id)
 	return expanded
 
@@ -330,6 +334,8 @@ func set_market_for_testing(card_ids: Array[String]) -> void:
 
 
 func _validate_discard_payload(payload: Dictionary) -> String:
+	if payload.has("watch") and (not payload["watch"] is bool or (payload["watch"] and players[int(pending_discard["player_id"])]["character_id"] != "lenny")):
+		return "无法发动守望。"
 	if String(payload.get("request_id", "")) != String(pending_discard.get("request_id", "")):
 		return "弃牌请求已经失效。"
 	var selected: Array = payload.get("card_ids", []) as Array
@@ -395,6 +401,7 @@ func _request_discard(player_id: int, amount: int, reason_id: String, continuati
 
 
 func _handle_discard_cards(payload: Dictionary) -> void:
+	var watch := bool(payload.get("watch", false))
 	var player_id: int = int(pending_discard.get("player_id", -1))
 	var reason_id: String = String(pending_discard.get("reason_id", "effect"))
 	var selected: Array = payload.get("card_ids", []) as Array
@@ -406,9 +413,14 @@ func _handle_discard_cards(payload: Dictionary) -> void:
 		var index: int = hand.find(card_id)
 		if index >= 0:
 			_take_held_card_at(player_id, "hand", index)
-			discard.append(card_id)
-			_record_discard_origin(player_id, card_id)
+			if not watch:
+				discard.append(card_id)
+				_record_discard_origin(player_id, card_id)
 			discarded.append(card_id)
+	if watch:
+		watch_top = discarded + watch_top
+		watch_bonus = true
+		_emit("lenny_watch", {"player_id": player_id, "amount": discarded.size(), "message": "守望 · 下次摸牌额外摸1张。"})
 	players[player_id]["hand"] = hand
 	players[player_id]["discard"] = discard
 	pending_discard.clear()
@@ -899,10 +911,14 @@ func _resolve_balance(source_id: int, target_id: int) -> void:
 func _draw_profession_cards(player_id: int, amount: int) -> void:
 	if amount <= 0:
 		return
+	amount += _consume_watch_bonus()
 	var target: Dictionary = players[player_id]
 	var profession_deck: Array[String] = _string_array(target.get("profession_deck", []))
 	var profession_discard: Array[String] = _string_array(target.get("profession_discard", []))
 	for _index: int in amount:
+		if not watch_top.is_empty():
+			_gain_held_card(player_id, String(watch_top.pop_front()))
+			continue
 		if profession_deck.is_empty() and not profession_discard.is_empty():
 			profession_deck = profession_discard.duplicate()
 			profession_discard.clear()
@@ -1600,6 +1616,8 @@ func deterministic_snapshot() -> Dictionary:
 		"signal_frequency_next_giver": signal_frequency_next_giver,
 		"profession_choice_pending": profession_choice_pending,
 		"poison_mists": _poison_mist_snapshot(),
+		"watch_top": watch_top.duplicate(),
+		"watch_bonus": watch_bonus,
 		"destroyed_tiles": destroyed_tiles.duplicate(true),
 		"played_history": _public_play_history_snapshot()
 	}
@@ -2122,10 +2140,7 @@ func _legal_card_commands(actor_id: int, virtual_card_id: String = "", medium_id
 					if not _barrier_break_options(target_id).is_empty():
 						result.append(MatchCommandScript.make(MatchCommandScript.PLAY_CARD, actor_id, {"card_id": card_id, "target_id": target_id}))
 			continue
-		if category == "attack" and _equipped_logical_id(actor_id, "weapon") == "broad_axe_new":
-			definition = definition.duplicate(true)
-			definition["target"] = "all_enemies_in_range"
-			definition["local_range"] = _move_range(actor_id)
+		definition = _apply_weapon_targeting(actor_id, definition)
 		result.append_array(_target_commands(MatchCommandScript.PLAY_CARD, actor_id, card_id, definition))
 	return result
 
@@ -2341,6 +2356,8 @@ func _target_commands(command_type: String, actor_id: int, definition_id: String
 		result.append(MatchCommandScript.make(command_type, actor_id, area_payload))
 	elif target_rule == "alive":
 		for target_id: int in players.size():
+			if definition.has("local_range") and _distance(actor_id, target_id) > range_limit:
+				continue
 			if bool(players[target_id].get("alive", false)):
 				var alive_payload := base_payload.duplicate(true)
 				alive_payload["target_id"] = target_id
@@ -2488,10 +2505,7 @@ func _handle_play_card(payload: Dictionary, virtual: bool = false) -> void:
 	active["last_strategy_record"] = {}
 	players[actor_id] = active
 	var logical_id := String(catalog.call("logical_card_id", card_id))
-	if String(definition.get("category", "")) == "attack" and _equipped_logical_id(actor_id, "weapon") == "broad_axe_new":
-		definition = definition.duplicate(true)
-		definition["target"] = "all_enemies_in_range"
-		definition["local_range"] = _move_range(actor_id)
+	definition = _apply_weapon_targeting(actor_id, definition)
 	if String(definition.get("category", "")) == "attack" and _equipped_logical_id(actor_id, "weapon") == "warhammer_new" and target_id >= 0 and target_id < players.size():
 		var hammer_flags: Dictionary = active.get("flags", {}) as Dictionary
 		if not bool(hammer_flags.get("warhammer_used", false)):
@@ -4173,8 +4187,14 @@ func _deal_damage(target_id: int, amount: int, kind: String, source_id: int, is_
 		target["match_flags"] = guarded_flags
 		players[target_id] = target
 		var guarded_damage := _deal_damage(guard_owner_id, amount, kind, source_id, is_attack, {"guard_redirect": true, "card_effect": bool(damage_context.get("card_effect", false))})
-		if guarded_damage > 0:
+		if bool(players[guard_owner_id]["alive"]):
 			_gain_armor(guard_owner_id, 1)
+			var oath_flags: Dictionary = players[guard_owner_id]["match_flags"]
+			if guard_owner_id != target_id and players[guard_owner_id]["character_id"] == "aegis" and int(oath_flags.get("oath_round", -1)) != completed_rounds:
+				oath_flags["oath_round"] = completed_rounds
+				_gain_armor(guard_owner_id, 1)
+				_draw_cards(guard_owner_id, 1)
+				_emit("aegis_oath", {"player_id": guard_owner_id, "message": "守护誓约 · 获得1护甲并摸1张牌。"})
 		_emit("guard_redirected", {"player_id": guard_owner_id, "target_id": target_id, "amount": guarded_damage, "message": "%s 为%s承受伤害并获得1点护甲。" % [String(players[guard_owner_id].get("name", "")), String(target.get("name", ""))]})
 		return 0
 	var charm_damage_flags: Dictionary = target.get("flags", {}) as Dictionary
@@ -4763,6 +4783,12 @@ func _discard_cards(player_id: int, amount: int) -> int:
 	return discarded
 
 
+func _consume_watch_bonus() -> int:
+	var bonus := int(watch_bonus)
+	watch_bonus = false
+	return bonus
+
+
 func _draw_cards(player_id: int, amount: int) -> void:
 	if amount <= 0:
 		return
@@ -4772,6 +4798,7 @@ func _draw_cards(player_id: int, amount: int) -> void:
 		_emit("planning_triggered", {"player_id": player_id, "card_ids": planning_ids, "message": "%s 抽到【运筹】，摸2张牌并移除其他牌堆顶的【运筹】。" % String(players[player_id].get("name", ""))})
 		_draw_cards(player_id, 2)
 		return
+	amount += _consume_watch_bonus()
 	var target: Dictionary = players[player_id].duplicate(true)
 	var hand: Array = (target.get("hand", []) as Array).duplicate()
 	var hand_before_draw := hand.size()
@@ -4780,6 +4807,9 @@ func _draw_cards(player_id: int, amount: int) -> void:
 	var common_discard: Array[String] = _string_array(target.get("common_discard", []))
 	var profession_discard: Array[String] = _string_array(target.get("profession_discard", []))
 	for _index: int in amount:
+		if not watch_top.is_empty():
+			hand.append(watch_top.pop_front())
+			continue
 		var signal_top: Array = target["signal_draw_top"]
 		if not signal_top.is_empty():
 			hand.append(signal_top.pop_back())
@@ -5307,8 +5337,7 @@ func _skill_definition(player_id: int, skill_id: String) -> Dictionary:
 			aegis_guard["revised_skill_id"] = revised_skill_id
 			aegis_guard["category"] = "skill"
 			aegis_guard["target"] = "alive"
-			aegis_guard["range"] = 2
-			aegis_guard["cost"] = {"stamina": 0, "mana": 1}
+			aegis_guard["local_range"] = 2
 			aegis_guard["effects"] = [{"op": "guard_next_damage"}]
 			return aegis_guard
 		if revised_skill_id == "lenny_war_song":
@@ -5317,7 +5346,7 @@ func _skill_definition(player_id: int, skill_id: String) -> Dictionary:
 			war_song["revised_skill_id"] = revised_skill_id
 			war_song["category"] = "skill"
 			war_song["target"] = "enemy"
-			war_song["range"] = 3
+			war_song["ignore_distance"] = true
 			war_song["cost"] = {"stamina": 0, "mana": 1}
 			war_song["effects"] = [{"op": "draw_target", "amount": 1}]
 			return war_song

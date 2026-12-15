@@ -17,7 +17,7 @@ const GINGER_CUE_SECONDS := 0.68
 const GINGER_CONTACT_MS := 145
 const GINGER_RECOVERY_SECONDS := 0.44
 const CardCues := preload("res://scripts/ui/card_effect_cues.gd")
-const CARD_CUE_MS := 490.0
+const CARD_CUE_MS := 640.0
 const VENOM_ICON := preload("res://assets/third_party/lucide/swords.svg")
 const SHOCKWAVE_ICON := preload("res://assets/third_party/lucide/move.svg")
 
@@ -48,10 +48,18 @@ const CHARACTER_SCENES := {
 	"na1": preload("res://assets/third_party/kaykit_adventurers/Mage.glb"),
 	"maddy": preload("res://assets/third_party/kaykit_adventurers/Rogue.glb"),
 	"signal": preload("res://assets/third_party/kaykit_adventurers/Knight.glb"),
+	"aegis": preload("res://assets/third_party/kaykit_adventurers/Knight.glb"),
 	"lenny": preload("res://assets/third_party/kaykit_adventurers/Knight.glb")
 }
 
 const BOARD_HALF := 7.0
+const ENAMEL := {
+	"q": Color("bddfff"), "k": Color("dbb8ff"), "shya": Color("ffc3cf"),
+	"ginger": Color("ffad89"), "zc": Color("c8f599"), "na1": Color("ffdcaa"),
+	"maddy": Color("a6d8ce"), "signal": Color("ff927f"), "aegis": Color("82baff"),
+	"lenny": Color("88ffd6")
+}
+var hit_times := {}
 const ACTOR_SCALE := 0.38
 const CAMERA_POSITION := Vector3(0.0, 14.0, 18.0)
 const TABLE_CAMERA_POSITION := Vector3(0.0, 13.6, 20.0)
@@ -130,6 +138,7 @@ func _ready() -> void:
 
 func _process(_delta: float) -> void:
 	var now := Time.get_ticks_msec()
+	_update_miniatures(now)
 	var had_feedback := not feedback.is_empty()
 	if not card_cues.is_empty():
 		card_cues = card_cues.filter(func(cue: Dictionary) -> bool: return now - int(cue["start"]) < CARD_CUE_MS)
@@ -533,6 +542,8 @@ func set_reduced_motion(enabled: bool) -> void:
 	elif enabled and ginger_cut_in != null:
 		ginger_cut_in.call("stop")
 	if enabled:
+		hit_times.clear()
+		_update_miniatures(Time.get_ticks_msec())
 		shockwaves.clear()
 		for hit: Dictionary in shockwave_hits:
 			_show_shockwave_hit(hit["event"])
@@ -834,18 +845,22 @@ func _draw_card_cues() -> void:
 		var ground := _screen_position(_world_position(cell) + Vector3.UP * 0.06)
 		var chest := _screen_position(_world_position(cell) + Vector3.UP * 0.78)
 		var origin := _screen_position(_world_position(cue["origin"]) + Vector3.UP * 0.78)
-		var lane_offset := 0.0 if lane == 0 else (40.0 if lane == 1 else -40.0)
+		var lane_offset := 0.0 if lane == 0 else (46.0 if lane == 1 else -46.0)
 		if not reduced_motion:
 			CardCues.draw_cue(self, ground, chest, origin, family, age, bool(cue["resolved"]), int(cue["amount"]))
 		var amount := int(cue["amount"])
 		if amount != 0:
-			var label := "%+d" % (-amount if family == "discard" else amount)
+			var prefix := String({"guard": "◈ ", "armor": "◈ ", "resource": "⚡ ", "coin": "◎ ", "draw": "❖ ", "discard": "✕ "}.get(family, ""))
+			var label := "%s%+d" % [prefix, -amount if family == "discard" else amount]
 			var color: Color = CardCues.COLORS.get(family, Color.WHITE)
-			color.a = 1.0 if reduced_motion else 1.0 - smoothstep(0.45, 1.0, age)
-			var text_width := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
-			var text_position := ground + Vector2(lane_offset + 10.0, 23.0)
-			draw_rect(Rect2(text_position - Vector2(4, 15), Vector2(text_width + 8.0, 19.0)), Color(0.08, 0.06, 0.055, color.a * 0.94))
-			draw_string(font, text_position, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, color)
+			color.a = 1.0 if reduced_motion else 1.0 - smoothstep(0.48, 1.0, age)
+			var lift := 0.0 if reduced_motion else age * 22.0
+			var text_size := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 16)
+			var text_position := chest + Vector2(lane_offset - text_size.x * 0.5, -18.0 - lift)
+			var pill := Rect2(text_position - Vector2(8.0, 16.0), Vector2(text_size.x + 16.0, 22.0))
+			draw_rect(pill, Color(0.08, 0.06, 0.055, color.a * 0.94), true)
+			draw_rect(pill, Color(color.r, color.g, color.b, color.a * 0.85), false, 1.6)
+			draw_string(font, text_position, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, color)
 
 
 func _displacement_point(cell: Vector2i) -> Vector2:
@@ -1577,14 +1592,24 @@ func _build_scene() -> void:
 	environment.background_color = Color("141210")
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color = Color("b8c1cc")
-	environment.ambient_light_energy = 0.60
+	environment.ambient_light_energy = 0.46
+	environment.tonemap_mode = Environment.TONE_MAPPER_ACES
+	environment.tonemap_exposure = 1.12
+	environment.glow_enabled = true
+	environment.glow_intensity = 0.24
+	environment.glow_hdr_threshold = 1.18
+	environment.glow_bloom = 0.0
+	if RenderingServer.get_current_rendering_method() == "forward_plus":
+		environment.ssao_enabled = true
+		environment.ssao_radius = 0.52
+		environment.ssao_intensity = 1.25
 	var world_environment := WorldEnvironment.new()
 	world_environment.environment = environment
 	world_root.add_child(world_environment)
 	camera = Camera3D.new()
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL if use_legacy_board_art else Camera3D.PROJECTION_PERSPECTIVE
 	camera.size = 11.8
-	camera.fov = 31.0
+	camera.fov = 30.5
 	world_root.add_child(camera)
 	camera_home = CAMERA_POSITION if use_legacy_board_art else TABLE_CAMERA_POSITION
 	camera.position = camera_home
@@ -1598,11 +1623,17 @@ func _build_scene() -> void:
 	key_light.light_energy = 1.35
 	key_light.shadow_enabled = true
 	var fill_light := OmniLight3D.new()
-	fill_light.position = Vector3(7, 8, -5)
+	fill_light.position = Vector3(7, 8, 4)
 	fill_light.light_color = Color("9ab6bd")
-	fill_light.light_energy = 0.45
+	fill_light.light_energy = 0.83
 	fill_light.omni_range = 24.0
 	world_root.add_child(fill_light)
+	var rim := DirectionalLight3D.new()
+	world_root.add_child(rim)
+	rim.position = Vector3(3, 4, -12)
+	rim.look_at(Vector3.ZERO)
+	rim.light_color = Color("ffd3a0")
+	rim.light_energy = 0.58
 	_build_materials()
 	_build_table()
 
@@ -1630,16 +1661,21 @@ func _build_materials() -> void:
 			"trap": Color(0.93, 0.25, 0.22, 0.25)
 		}[kind]
 		marker_materials[kind] = _material(marker_color, true)
-	for kind: String in ["aim", "range", "move", "path", "cursor", "hover"]:
+	for kind: String in ["aim", "range", "move", "path", "cursor", "hover", "dim"]:
 		var color: Color = {
-			"aim": Color(0.78, 0.62, 0.35, 0.14),
-			"range": Color(0.90, 0.72, 0.31, 0.33),
-			"move": Color(0.80, 0.24, 0.44, 0.27),
+			"dim": Color(0.02, 0.025, 0.035, 0.38),
+			"aim": Color(0.96, 0.36, 0.26, 0.38),
+			"range": Color(0.91, 0.52, 0.42, 0.21),
+			"move": Color(0.77, 0.24, 0.44, 0.31),
 			"path": Color(0.38, 0.75, 0.54, 0.50),
 			"cursor": Color(1.0, 0.85, 0.45, 0.62),
 			"hover": Color(0.80, 0.88, 0.96, 0.28)
 		}[kind]
 		var material := _material(color, true)
+		if kind in ["path", "cursor", "aim"]:
+			material.emission_enabled = true
+			material.emission = Color(color, 1.0)
+			material.emission_energy_multiplier = 0.65
 		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		highlight_materials[kind] = material
 
@@ -1797,6 +1833,7 @@ func _sync_state() -> void:
 			(player_node as Node3D).queue_free()
 		player_nodes.clear()
 		player_models.clear()
+		hit_times.clear()
 		target_rings.clear()
 		built_state = state
 	for player_value: Variant in state.get("players") as Array:
@@ -1888,6 +1925,95 @@ func _update_prop(key: String, kind: String, holder: Node3D) -> void:
 	tile_props[key] = prop
 
 
+func _finish_miniature(model: Node3D, tint: Color) -> void:
+	# Imported meshes share an atlas. Override individual surfaces, never the source resource.
+	var flash := _material(Color(1, 1, 1, 0), true)
+	var surfaces: Array[MeshInstance3D] = []
+	for part: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+		if part.mesh == null:
+			continue
+		surfaces.append(part)
+		var fabric := "Cape" in part.name or "Hood" in part.name or "Cloak" in part.name
+		for index: int in part.mesh.get_surface_count():
+			var source := part.get_active_material(index) as StandardMaterial3D
+			if source == null:
+				continue
+			var paint := source.duplicate() as StandardMaterial3D
+			paint.albedo_color *= tint if fabric else tint.lerp(Color.WHITE, 0.18)
+			paint.roughness = 0.84 if fabric else 0.29 + tint.b * 0.2
+			paint.metallic = 0.0 if fabric else 0.12 + tint.r * 0.18
+			if part.mesh.get_surface_count() == 1:
+				part.material_override = paint
+			else:
+				part.set_surface_override_material(index, paint)
+	model.set_meta("parts", surfaces)
+	model.set_meta("flash", flash)
+
+
+func _add_base_detail(actor: Node3D, seat: int) -> void:
+	var shadow := MeshInstance3D.new()
+	var disk := CylinderMesh.new()
+	disk.height = 0.004
+	disk.top_radius = 0.49
+	disk.bottom_radius = 0.49
+	shadow.mesh = disk
+	shadow.position.y = 0.06
+	shadow.material_override = _material(Color(0, 0, 0, 0.42), true)
+	actor.add_child(shadow)
+	var rim := MeshInstance3D.new()
+	var bevel := TorusMesh.new()
+	bevel.inner_radius = 0.365
+	bevel.outer_radius = 0.426
+	rim.mesh = bevel
+	rim.position.y = 0.134
+	var enamel := _material(PLAYER_COLORS[seat], false, 0.42)
+	enamel.emission_enabled = true
+	enamel.emission = PLAYER_COLORS[seat]
+	enamel.emission_energy_multiplier = 0.72
+	rim.material_override = enamel
+	actor.add_child(rim)
+	var dial := Node3D.new()
+	dial.name = "TurnDial"
+	actor.add_child(dial)
+	var inlay := _material(Color("fff0cc"), true)
+	for i: int in 8:
+		var rune := MeshInstance3D.new()
+		var mark := BoxMesh.new()
+		mark.size = Vector3(0.06, 0.018, 0.14 if i % 2 == 0 else 0.07)
+		rune.mesh = mark
+		rune.rotation.y = TAU * i / 8.0
+		rune.position = Vector3(0, 0.14, 0.49).rotated(Vector3.UP, rune.rotation.y)
+		rune.material_override = inlay
+		dial.add_child(rune)
+
+
+func _update_miniatures(now: int) -> void:
+	if state == null:
+		return
+	for seat: int in player_models:
+		var model: Node3D = player_models[seat]
+		var dial: Node3D = player_nodes[seat].get_node("TurnDial")
+		dial.visible = seat == state.get("active_player_index") and not state.get("finished")
+		var time := 0.0 if reduced_motion else now * 0.001
+		dial.rotation.y = time * 0.48
+		var ring: Node3D = target_rings[seat]
+		ring.scale = Vector3.ONE * (1.0 + 0.055 * sin(time * 5.0))
+		var age := now - int(hit_times.get(seat, now - 500))
+		var recoil := 0.0
+		if age < 230:
+			var phase := clampf((age - 50.0) / 180.0, 0.0, 1.0)
+			recoil = cos(phase * 5.2) * pow(1.0 - phase, 2.0)
+		var flash := model.get_meta("flash") as StandardMaterial3D
+		var alpha := 0.74 * clampf(1.0 - age / 100.0, 0.0, 1.0)
+		if (flash.albedo_color.a > 0) != (alpha > 0):
+			for part: MeshInstance3D in model.get_meta("parts"):
+				part.material_overlay = flash if alpha > 0 else null
+		flash.albedo_color = Color(1, 1, 1, alpha)
+		var breath := 0.018 * sin(time * 2.8) if dial.visible else 0.0
+		model.scale = ACTOR_SCALE * Vector3(1 + recoil * 0.10, 1 + breath - recoil * 0.16, 1 + recoil * 0.08)
+		model.rotation.x = -0.22 * recoil
+
+
 func _build_player(player_state: Dictionary) -> void:
 	var player_id: int = int(player_state.get("id", -1))
 	var actor := Node3D.new()
@@ -1900,13 +2026,15 @@ func _build_player(player_state: Dictionary) -> void:
 	pedestal_mesh.height = 0.12
 	pedestal.mesh = pedestal_mesh
 	pedestal.position.y = 0.08
-	pedestal.material_override = _material(PLAYER_COLORS[player_id % PLAYER_COLORS.size()], false, 0.25)
+	pedestal.material_override = _material(Color("332f30"), false, 0.55)
 	actor.add_child(pedestal)
+	_add_base_detail(actor, player_id)
 	var character_id: String = String(player_state.get("character_id", "q"))
 	var model_scene: PackedScene = CHARACTER_SCENES.get(character_id, CHARACTER_SCENES["q"]) as PackedScene
 	var model: Node3D = model_scene.instantiate() as Node3D
 	model.scale = Vector3.ONE * ACTOR_SCALE
 	model.position.y = 0.14
+	_finish_miniature(model, ENAMEL.get(character_id, Color.WHITE))
 	actor.add_child(model)
 	var target_ring := MeshInstance3D.new()
 	var ring_mesh := TorusMesh.new()
@@ -1914,7 +2042,7 @@ func _build_player(player_state: Dictionary) -> void:
 	ring_mesh.outer_radius = 0.52
 	target_ring.mesh = ring_mesh
 	target_ring.position.y = 0.15
-	target_ring.material_override = _material(Color("f2cd73"), true)
+	target_ring.material_override = _material(Color("ff8972"), true)
 	target_ring.visible = false
 	actor.add_child(target_ring)
 	player_nodes[player_id] = actor
@@ -1932,11 +2060,18 @@ func _refresh_highlights() -> void:
 			var key: String = _cell_key(cell)
 			var overlay: MeshInstance3D = tile_overlays[key] as MeshInstance3D
 			var kind: String = String((tile_nodes[key] as Dictionary).get("kind", ""))
-			overlay.visible = kind != "collapsed" and (move_commands.has(key) or move_path_cells.has(cell) or range_cells.has(cell) or aim_cells.has(cell) or hovered_cell == cell or has_focus() and keyboard_cell == cell)
+			overlay.visible = kind != "collapsed" and (move_commands.has(key) or move_path_cells.has(cell) or not range_cells.is_empty() or aim_cells.has(cell) or hovered_cell == cell or has_focus() and keyboard_cell == cell)
 			if not overlay.visible:
 				continue
-			var highlight := "range" if range_cells.has(cell) else "aim"
-			if move_commands.has(key): highlight = "move"
+			var highlight := "range" if range_cells.has(cell) else "dim"
+			if not target_ids.is_empty() and range_cells.size() >= 100:
+				highlight = "dim"
+				for seat: int in target_ids:
+					if state.players[seat].position == cell:
+						highlight = "aim"
+						break
+			if move_commands.has(key) and range_cells.is_empty(): highlight = "move"
+			if aim_cells.has(cell): highlight = "aim"
 			if move_path_cells.has(cell): highlight = "path"
 			if hovered_cell == cell: highlight = "hover"
 			if has_focus() and keyboard_cell == cell: highlight = "cursor"
@@ -1957,7 +2092,7 @@ func _draw_player_labels() -> Array[Rect2]:
 		if not player_nodes.has(player_id):
 			continue
 		var anchor: Vector2 = _screen_position((player_nodes[player_id] as Node3D).position + Vector3(0, 1.04, 0))
-		var name: String = String(player_state.get("name", "?"))
+		var name: String = LocalizationScript.text(String(player_state.get("name", "?")))
 		var health: int = int(player_state.get("health", 0))
 		var label: String = "%s  %d" % [name, health]
 		var font_size := 15
@@ -1984,8 +2119,17 @@ func _draw_player_labels() -> Array[Rect2]:
 				break
 		placed_labels.append(rect)
 		var is_acting := player_id == active_id
-		draw_rect(rect, Color("35291d") if is_acting else Color(0.055, 0.07, 0.09, 0.88), true)
-		draw_rect(rect, Color("f2cd73") if is_acting else PLAYER_COLORS[player_id % PLAYER_COLORS.size()], false, 2.0 if is_acting else 1.5)
+		var plate := StyleBoxFlat.new()
+		plate.bg_color = Color("191c22")
+		plate.border_color = Color("f2cd73") if is_acting else PLAYER_COLORS[player_id % PLAYER_COLORS.size()]
+		plate.set_corner_radius_all(4)
+		plate.set_border_width_all(1)
+		draw_style_box(plate, rect)
+		var life := clampf(float(health) / maxi(1, int(player_state["max_health"])), 0, 1)
+		var meter := Rect2(rect.position + Vector2(5, 18), Vector2(width - 10, 2))
+		draw_rect(meter, Color("563436"))
+		meter.size.x *= life
+		draw_rect(meter, Color("ed746c") if life <= 0.33 else Color("86d1b1"))
 		if is_acting and rect.end.y + 5.0 <= size.y:
 			var center := Vector2(rect.get_center().x, rect.end.y)
 			draw_colored_polygon(PackedVector2Array([center + Vector2(-4, 0), center + Vector2(4, 0), center + Vector2(0, 5)]), Color("f2cd73"))
@@ -2245,6 +2389,8 @@ func _animate_model_jolt(player_id: int, offset: Vector3, travel: float = 0.07) 
 
 
 func _play_actor_animation(player_id: int, animation_name: String) -> void:
+	if animation_name == "Hit_A" and not reduced_motion:
+		hit_times[player_id] = Time.get_ticks_msec()
 	if not player_models.has(player_id):
 		return
 	var model: Node3D = player_models[player_id] as Node3D
@@ -2252,6 +2398,14 @@ func _play_actor_animation(player_id: int, animation_name: String) -> void:
 		var animation_player: AnimationPlayer = animation_node as AnimationPlayer
 		if animation_player.has_animation(animation_name):
 			animation_player.play(animation_name)
+			if animation_name == "Hit_A" and not reduced_motion:
+				animation_player.pause()
+				var hold := animation_player.create_tween()
+				hold.tween_interval(0.05)
+				hold.tween_callback(func() -> void:
+					if animation_player.assigned_animation == "Hit_A" and not animation_player.is_playing():
+						animation_player.play()
+				)
 			if animation_name != "Idle":
 				get_tree().create_timer(0.38).timeout.connect(_return_animation_to_idle.bind(animation_player))
 			return
@@ -2287,6 +2441,12 @@ func _screen_position(world_position: Vector3) -> Vector2:
 func playfield_right() -> float:
 	var front_edge := 0.0 if use_legacy_board_art else 7.8
 	return _screen_position(Vector3(8.2, 0.0, front_edge)).x
+
+
+func player_screen_chest(player_id: int) -> Vector2:
+	if state == null or not player_nodes.has(player_id):
+		return size * 0.5
+	return _screen_position((player_nodes[player_id] as Node3D).position + Vector3.UP * 0.78)
 
 
 func _world_position(cell: Vector2i) -> Vector3:

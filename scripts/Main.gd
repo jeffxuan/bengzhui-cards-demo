@@ -31,6 +31,18 @@ const HUD_BRASS := Color("806344")
 const HUD_PAPER := Color("f3ddba")
 const CHARACTER_ORDER: Array[String] = ["q", "k", "shya", "ginger", "zc", "na1", "maddy", "signal", "aegis", "lenny"]
 const PASSIVE_NAMES := {"k_collapse": "沉浸坍缩", "shya_flash": "闪佑", "ginger_fist": "拳道", "zc_insect": "虫刻", "na1_gold": "金纵", "maddy_bag": "宝袋", "signal_mix": "混音", "aegis_oath": "守护誓约", "lenny_watch": "守望"}
+const SKILL_ICON_NAMES: Dictionary = {
+	"q_thunder_blessing": "thunder", "q_thunderstorm": "thunder", "q_thunder_guard": "shield",
+	"k_collapse": "brain", "k_brain": "brain", "k_strategy": "brain",
+	"shya_flash": "flash", "shya_break_flash": "flash",
+	"ginger_fist": "fist", "ginger_waist": "fist", "ginger_power": "fist",
+	"zc_insect": "insect", "zc_frenzy": "insect",
+	"na1_gold": "gold", "na1_foresight": "compass", "na1_endless": "gold",
+	"maddy_bag": "compass", "maddy_explore": "compass", "maddy_reclaim": "compass",
+	"signal_mix": "wave", "signal_frequency": "wave",
+	"aegis_oath": "shield", "aegis_guard": "shield",
+	"lenny_watch": "shield", "lenny_war_song": "war_song"
+}
 const PLAY_REVEAL_SECONDS := 0.85
 const AREA_DIRECTION_NAMES := {"row": "所在行", "column": "所在列", "northwest": "左上 2×2", "northeast": "右上 2×2", "southwest": "左下 2×2", "southeast": "右下 2×2"}
 
@@ -60,6 +72,9 @@ var play_visual_running: bool = false
 
 var screen_root: Control
 var character_detail_label: Label
+var selection_skill_box: VBoxContainer
+var selection_art: TextureRect
+var selection_backdrop: TextureRect
 var start_button: Button
 var board_view: BoardView
 var area_panel: PanelContainer
@@ -173,6 +188,48 @@ func _run_export_smoke() -> void:
 
 
 func _show_character_select(message: String = "") -> void:
+	if not message.is_empty():
+		_show_character_select_legacy(message)
+		return
+	_clear_screen(); state = null
+	var replay_result: Dictionary = SaveServiceScript.load_replay_result()
+	var background := _background(); screen_root.add_child(background)
+	selection_backdrop = TextureRect.new()
+	selection_backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	selection_backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	selection_backdrop.modulate = Color(0.78, 0.78, 0.78)
+	selection_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	selection_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	background.add_child(selection_backdrop)
+	var shade := ColorRect.new(); shade.color = Color(0.015, 0.01, 0.008, 0.46); shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); shade.mouse_filter = Control.MOUSE_FILTER_IGNORE; background.add_child(shade)
+	# Everything below is anchored to the viewport, so 720p cannot push the
+	# portrait strip or the confirmation controls below the visible frame.
+	var title := _label(tr("崩坠牌局"), 38, HUD_PAPER); title.position = Vector2(38, 28); title.size = Vector2(440, 54); screen_root.add_child(title)
+	var subtitle := _label(tr("选择你的角色"), 18, Color("ead7b5")); subtitle.position = Vector2(42, 82); subtitle.size = Vector2(300, 32); screen_root.add_child(subtitle)
+	var entry_button := Button.new(); entry_button.text = tr("进入崩坠"); entry_button.tooltip_text = tr("进入崩坠"); entry_button.position = Vector2(40, 122); entry_button.size = Vector2(170, 44); entry_button.add_theme_font_size_override("font_size", 18); entry_button.pressed.connect(_start_new_match); _style_selection_button(entry_button); screen_root.add_child(entry_button)
+	var detail_panel := _panel(Color(0.045, 0.028, 0.02, 0.94), Color("b18a50")); detail_panel.anchor_left = 0.60; detail_panel.anchor_right = 0.975; detail_panel.anchor_top = 0.08; detail_panel.anchor_bottom = 0.79; detail_panel.offset_left = 0; detail_panel.offset_right = 0; detail_panel.offset_top = 0; detail_panel.offset_bottom = 0; screen_root.add_child(detail_panel)
+	var detail_box := VBoxContainer.new(); detail_box.add_theme_constant_override("separation", 8); detail_box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); detail_box.add_theme_constant_override("margin_left", 20); detail_panel.add_child(detail_box)
+	character_detail_label = _label("", 24, HUD_PAPER); character_detail_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; character_detail_label.custom_minimum_size.y = 82; detail_box.add_child(character_detail_label)
+	var line := ColorRect.new(); line.color = Color("c39a59"); line.custom_minimum_size.y = 2; detail_box.add_child(line)
+	var skill_scroll := ScrollContainer.new(); skill_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL; skill_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED; detail_box.add_child(skill_scroll)
+	selection_skill_box = VBoxContainer.new(); selection_skill_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL; selection_skill_box.add_theme_constant_override("separation", 7); skill_scroll.add_child(selection_skill_box)
+	start_button = Button.new(); start_button.text = tr("确认出战"); start_button.custom_minimum_size.y = 58; start_button.add_theme_font_size_override("font_size", 22); start_button.pressed.connect(_start_new_match); detail_box.add_child(start_button); _style_selection_button(start_button)
+	var roster_panel := _panel(Color(0.025, 0.018, 0.014, 0.92), Color("8d683e")); roster_panel.anchor_left = 0.025; roster_panel.anchor_right = 0.975; roster_panel.anchor_top = 0.805; roster_panel.anchor_bottom = 0.975; roster_panel.offset_left = 0; roster_panel.offset_right = 0; roster_panel.offset_top = 0; roster_panel.offset_bottom = 0; screen_root.add_child(roster_panel)
+	var roster := HBoxContainer.new(); roster.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); roster.add_theme_constant_override("separation", 8); roster_panel.add_child(roster)
+	var group := ButtonGroup.new(); character_buttons.clear()
+	for character_id: String in CHARACTER_ORDER:
+		var definition: Dictionary = catalog.call("staged_character", character_id) as Dictionary
+		var button := Button.new(); button.size_flags_horizontal = Control.SIZE_EXPAND_FILL; button.size_flags_vertical = Control.SIZE_EXPAND_FILL; button.toggle_mode = true; button.button_group = group; button.text = String(definition.get("name", character_id)); button.clip_text = true
+		var portrait := TextureRect.new(); portrait.name = "Portrait"; portrait.texture = load("res://assets/selection/%s.png" % character_id) as Texture2D; portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED; portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE; button.add_child(portrait); portrait.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); portrait.offset_left = 4; portrait.offset_right = -4; portrait.offset_top = 4; portrait.offset_bottom = -28
+		button.add_theme_font_size_override("font_size", 14); roster.add_child(button); button.pressed.connect(_select_character.bind(character_id)); character_buttons[character_id] = button
+	var footer := HBoxContainer.new(); footer.position = Vector2(230, 122); footer.size = Vector2(370, 44); footer.add_theme_constant_override("separation", 10); screen_root.add_child(footer)
+	if bool(replay_result.get("ok", false)) and bool(replay_result.get("exists", false)):
+		var continue_button := Button.new(); continue_button.text = tr("继续上局"); continue_button.pressed.connect(_continue_match); footer.add_child(continue_button)
+	var settings_button := Button.new(); settings_button.text = tr("设置"); settings_button.pressed.connect(_open_settings); footer.add_child(settings_button)
+	_select_character(selected_character_id); (character_buttons[selected_character_id] as Button).grab_focus.call_deferred()
+
+
+func _show_character_select_legacy(message: String = "") -> void:
 	_clear_screen()
 	state = null
 	var replay_result: Dictionary = SaveServiceScript.load_replay_result()
@@ -184,20 +241,26 @@ func _show_character_select(message: String = "") -> void:
 		notices.append(replay_error)
 	var background: ColorRect = _background()
 	screen_root.add_child(background)
+	selection_backdrop = TextureRect.new()
+	selection_backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	selection_backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	selection_backdrop.modulate = Color(0.22, 0.20, 0.19)
+	selection_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	background.add_child(selection_backdrop)
 	var center: CenterContainer = CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	screen_root.add_child(center)
 	var text_scale: float = float(settings.get("text_scale", 1.0)) if not settings.is_empty() else 1.0
 	var compact_layout: bool = text_scale > 1.15 or not notices.is_empty()
-	var band_height: float = 340.0 if compact_layout else 396.0
+	var band_height: float = 300.0 if compact_layout else 382.0
 	var content: VBoxContainer = VBoxContainer.new()
-	content.custom_minimum_size = Vector2(900, 0)
+	content.custom_minimum_size = Vector2(1000, 0)
 	content.add_theme_constant_override("separation", 10 if compact_layout else 14)
 	center.add_child(content)
-	var title: Label = _label("崩坠牌局", 32 if compact_layout else 38, COLORS["ink"] as Color)
+	var title: Label = _label(tr("崩坠牌局"), 32 if compact_layout else 38, COLORS["ink"] as Color)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	content.add_child(title)
-	var subtitle: Label = _label("选择你的角色", 16 if compact_layout else 18, COLORS["muted"] as Color)
+	var subtitle: Label = _label(tr("选择你的角色"), 16 if compact_layout else 18, COLORS["muted"] as Color)
 	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	content.add_child(subtitle)
 	if not notices.is_empty():
@@ -211,35 +274,51 @@ func _show_character_select(message: String = "") -> void:
 	selection_band.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	selection_band.add_theme_constant_override("separation", 16)
 	content.add_child(selection_band)
-	var roster_panel: PanelContainer = _panel(COLORS["surface"] as Color)
-	roster_panel.custom_minimum_size = Vector2(468, band_height)
-	selection_band.add_child(roster_panel)
-	var roster_scroll: ScrollContainer = ScrollContainer.new()
-	roster_scroll.custom_minimum_size.y = 0
-	roster_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	roster_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	roster_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	roster_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	roster_panel.add_child(roster_scroll)
-	var roster_grid: GridContainer = GridContainer.new()
+	selection_art = TextureRect.new()
+	selection_art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	selection_art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	selection_art.custom_minimum_size = Vector2(band_height * 0.76, band_height)
+	selection_band.add_child(selection_art)
+	var roster_grid := HBoxContainer.new()
 	var character_group: ButtonGroup = ButtonGroup.new()
 	character_buttons.clear()
-	roster_grid.columns = 3
-	roster_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	roster_grid.add_theme_constant_override("h_separation", 8)
-	roster_grid.add_theme_constant_override("v_separation", 8)
-	roster_scroll.add_child(roster_grid)
+	roster_grid.add_theme_constant_override("separation", 8)
+	content.add_child(roster_grid)
 	for character_id: String in CHARACTER_ORDER:
 		var character_definition: Dictionary = catalog.call("staged_character", character_id) as Dictionary
 		var button: Button = Button.new()
-		button.custom_minimum_size = Vector2(132, 62)
+		button.custom_minimum_size = Vector2(0, 98 if compact_layout else 112)
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		button.toggle_mode = true
 		button.button_group = character_group
-		button.text = "%s\n%s" % [String(character_definition.get("name", character_id)), _character_professions(character_definition)]
-		button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		button.pressed.connect(_select_character.bind(character_id))
+		button.text = String(character_definition.get("name", character_id))
+		button.clip_text = true
+		button.tooltip_text = button.text + " · " + _character_professions(character_definition)
+		var portrait_art := TextureRect.new()
+		portrait_art.name = "Portrait"
+		portrait_art.texture = load("res://assets/selection/%s.png" % character_id) as Texture2D
+		portrait_art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		portrait_art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		portrait_art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		button.add_child(portrait_art)
+		portrait_art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		portrait_art.offset_left = 4
+		portrait_art.offset_right = -4
+		portrait_art.offset_top = 4
+		portrait_art.offset_bottom = -30
+		button.add_theme_font_size_override("font_size", 15)
 		roster_grid.add_child(button)
+		for style_name in ["normal", "pressed", "hover", "hover_pressed"]:
+			var frame := button.get_theme_stylebox(style_name).duplicate() as StyleBox
+			frame.content_margin_top = button.custom_minimum_size.y - 28
+			frame.content_margin_bottom = 2
+			button.add_theme_stylebox_override(style_name, frame)
+		var angle := (float(character_buttons.size()) - 4.5) * 0.015
+		button.resized.connect(func() -> void:
+			button.pivot_offset = button.size * 0.5
+			button.rotation = angle
+		)
+		button.pressed.connect(_select_character.bind(character_id))
 		character_buttons[character_id] = button
 	var detail_panel: PanelContainer = _panel(COLORS["surface"] as Color)
 	detail_panel.custom_minimum_size = Vector2(416, band_height)
@@ -259,7 +338,7 @@ func _show_character_select(message: String = "") -> void:
 	character_detail_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	detail_scroll.add_child(character_detail_label)
 	start_button = Button.new()
-	start_button.text = "以此角色开始"
+	start_button.text = tr("以此角色开始")
 	start_button.icon = load("res://assets/third_party/lucide/swords.svg") as Texture2D
 	start_button.custom_minimum_size.y = 46
 	start_button.pressed.connect(_start_new_match)
@@ -270,12 +349,12 @@ func _show_character_select(message: String = "") -> void:
 	content.add_child(footer)
 	if bool(replay_result.get("ok", false)) and bool(replay_result.get("exists", false)):
 		var continue_button: Button = Button.new()
-		continue_button.text = "继续上局"
+		continue_button.text = tr("继续上局")
 		continue_button.icon = load("res://assets/third_party/lucide/scroll-text.svg") as Texture2D
 		continue_button.pressed.connect(_continue_match)
 		footer.add_child(continue_button)
 	var settings_button: Button = Button.new()
-	settings_button.text = "设置"
+	settings_button.text = tr("设置")
 	settings_button.icon = load("res://assets/third_party/lucide/settings.svg") as Texture2D
 	settings_button.pressed.connect(_open_settings)
 	footer.add_child(settings_button)
@@ -286,7 +365,14 @@ func _show_character_select(message: String = "") -> void:
 func _select_character(character_id: String) -> void:
 	selected_character_id = character_id
 	for button_id: String in character_buttons:
-		(character_buttons[button_id] as Button).button_pressed = button_id == character_id
+		var portrait := character_buttons[button_id] as Button
+		portrait.button_pressed = button_id == character_id
+		portrait.modulate = Color.WHITE if portrait.button_pressed else Color(0.73, 0.73, 0.73)
+		portrait.scale = Vector2.ONE * (1.07 if portrait.button_pressed else 1.0)
+	var hero_texture := load("res://assets/selection/heroes/%s.png" % character_id) as Texture2D
+	if hero_texture == null:
+		hero_texture = (character_buttons[character_id].get_node("Portrait") as TextureRect).texture
+	selection_backdrop.texture = hero_texture
 	if character_detail_label == null:
 		return
 	var character_definition: Dictionary = catalog.call("staged_character", character_id) as Dictionary
@@ -294,20 +380,34 @@ func _select_character(character_id: String) -> void:
 	var armor_text: String = " · 开局护甲 %d" % starting_armor if starting_armor > 0 else ""
 	var passive: Dictionary = character_definition.get("passive", {}) as Dictionary
 	var skills: Array = character_definition.get("skills", []) as Array
-	var skill_lines: Array[String] = []
+	var skill_entries: Array[Dictionary] = []
 	for skill_value: Variant in skills:
 		var skill: Dictionary = skill_value as Dictionary
-		skill_lines.append(_character_ability(String(skill.get("name", "")), String(skill.get("source_text", ""))))
+		skill_entries.append({"id": String(skill.get("id", "")), "line": _character_ability(String(skill.get("name", "")), String(skill.get("source_text", "")))})
 	var passive_id := String(passive.get("id", ""))
 	if PASSIVE_NAMES.has(passive_id):
-		skill_lines.push_front(_character_ability(String(passive.get("name", PASSIVE_NAMES[passive_id])), String(passive.get("source_text", ""))))
-	character_detail_label.text = "%s\n%s\n\n%s%s\n\n%s" % [
+		skill_entries.push_front({"id": passive_id, "line": _character_ability(String(passive.get("name", PASSIVE_NAMES[passive_id])), String(passive.get("source_text", "")))})
+	# Keep the header compact: show skill names here for accessibility/tests;
+	# full descriptions remain in the scrollable cards below.
+	var skill_names: Array[String] = []
+	for skill_entry: Dictionary in skill_entries:
+		skill_names.append(String(skill_entry.get("line", "")).split("\n", false, 1)[0])
+	character_detail_label.text = "%s  |  %s\n%s%s\n%s" % [
 		String(character_definition.get("name", character_id)),
 		_character_professions(character_definition),
 		tr("生命 %d · 体力 %d · 法力 %d") % [int(character_definition.get("health", 0)), int(character_definition.get("stamina", 0)), int(character_definition.get("mana", 0))],
-		tr(armor_text),
-		"\n\n".join(skill_lines)
+		tr(armor_text), " · ".join(skill_names)
 	]
+	if selection_skill_box != null:
+		for child in selection_skill_box.get_children(): child.queue_free()
+		for skill_entry: Dictionary in skill_entries:
+			var skill_line := String(skill_entry.get("line", ""))
+			var skill_id := String(skill_entry.get("id", ""))
+			var skill_panel := _panel(Color(0.13, 0.075, 0.045, 0.95), Color("b18a50")); skill_panel.custom_minimum_size.y = 72
+			var skill_row := HBoxContainer.new(); skill_row.add_theme_constant_override("separation", 12); skill_row.size_flags_vertical = Control.SIZE_EXPAND_FILL; skill_panel.add_child(skill_row)
+			var icon_frame := PanelContainer.new(); icon_frame.custom_minimum_size = Vector2(58, 58); icon_frame.size_flags_vertical = Control.SIZE_SHRINK_CENTER; icon_frame.add_theme_stylebox_override("panel", _style_box(Color("1a1512"), Color("d9a84e"), 6, 1)); skill_row.add_child(icon_frame)
+			var icon := TextureRect.new(); icon.texture = load(_skill_icon_path(skill_id)) as Texture2D; icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED; icon.custom_minimum_size = Vector2(52, 52); icon.mouse_filter = Control.MOUSE_FILTER_IGNORE; icon_frame.add_child(icon)
+			var skill_label := _label(skill_line, 15, Color("f0dfc2")); skill_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; skill_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL; skill_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER; skill_row.add_child(skill_label); selection_skill_box.add_child(skill_panel)
 
 
 func _character_professions(definition: Dictionary) -> String:
@@ -319,6 +419,17 @@ func _character_professions(definition: Dictionary) -> String:
 
 func _character_ability(title: String, description: String) -> String:
 	return "%s\n%s" % [tr(title), tr(description)]
+
+
+func _skill_icon_path(skill_id: String) -> String:
+	return _skill_icon_asset(String(SKILL_ICON_NAMES.get(skill_id, "brain")))
+
+
+func _skill_icon_asset(icon_name: String) -> String:
+	var gpt_path := "res://assets/selection/skill_icons_gpt/%s.png" % icon_name
+	if ResourceLoader.exists(gpt_path):
+		return gpt_path
+	return "res://assets/selection/skill_icons/%s.svg" % icon_name
 
 
 func _start_new_match() -> void:
@@ -2973,6 +3084,12 @@ func _style_table_button(button: Button, quiet: bool = false) -> void:
 	button.add_theme_stylebox_override("hover", _style_box(Color("453126"), HUD_BRASS, 4, 1))
 	button.add_theme_stylebox_override("pressed", _style_box(Color("33231b"), HUD_PAPER, 4, 1))
 	button.add_theme_stylebox_override("disabled", _style_box(HUD_WOOD, Color("523b2c"), 4, 1))
+
+
+func _style_selection_button(button: Button) -> void:
+	button.add_theme_stylebox_override("normal", _style_box(Color("6d1918"), Color("d4a85e"), 8, 2))
+	button.add_theme_stylebox_override("hover", _style_box(Color("8b2920"), Color("f1d18a"), 8, 2))
+	button.add_theme_stylebox_override("pressed", _style_box(Color("4b1113"), Color("f5dfaa"), 8, 3))
 
 
 func _style_box(background: Color, border: Color, radius: int, border_width: int) -> StyleBoxFlat:

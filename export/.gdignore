@@ -1,0 +1,2 @@
+# Exported builds, clean-source verification copies, and logs are generated
+# artifacts. Keep them out of the Godot project scan.

@@ -2356,9 +2356,11 @@ func _spawn_storm_cloud(position: Vector3, impact_at: float) -> void:
 func _kick_camera() -> void:
 	if camera_tween != null and camera_tween.is_running():
 		camera_tween.kill()
-	camera.position = camera_home + Vector3(0.12, 0.04, 0)
+	# A two-beat recoil gives the hit a contact frame before the board settles.
+	camera.position = camera_home + Vector3(0.19, 0.07, 0)
 	camera_tween = create_tween()
-	camera_tween.tween_property(camera, "position", camera_home, 0.17).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+	camera_tween.tween_property(camera, "position", camera_home - Vector3(0.045, 0.018, 0), 0.055).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+	camera_tween.tween_property(camera, "position", camera_home, 0.16).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
 
 
 func _animate_strike(source_id: int, target_id: int) -> void:

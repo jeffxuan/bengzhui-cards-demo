@@ -13,29 +13,29 @@ const SaveServiceScript = preload("res://scripts/core/save_service.gd")
 const LocalizationScript = preload("res://scripts/ui/localization.gd")
 
 const COLORS: Dictionary = {
-	"void": Color("11100f"),
-	"table": Color("171a20"),
-	"surface": Color("211e1a"),
-	"surface_high": Color("302a24"),
-	"line": Color("655747"),
-	"ink": Color("f4f0e8"),
-	"muted": Color("aab5c3"),
-	"primary": Color("63482d"),
-	"primary_hover": Color("ae8656"),
-	"gold": Color("e1b94f"),
-	"danger": Color("e2706a"),
-	"success": Color("62a875")
+	"void": Color("090b10"),
+	"table": Color("111722"),
+	"surface": Color("171d27"),
+	"surface_high": Color("252d39"),
+	"line": Color("485465"),
+	"ink": Color("f5f0e7"),
+	"muted": Color("aeb8c6"),
+	"primary": Color("6b3329"),
+	"primary_hover": Color("b46a44"),
+	"gold": Color("e6bb68"),
+	"danger": Color("e8796d"),
+	"success": Color("73c292")
 }
-const HUD_WOOD := Color("211713")
-const HUD_BRASS := Color("806344")
-const HUD_PAPER := Color("f3ddba")
+const HUD_WOOD := Color("17151b")
+const HUD_BRASS := Color("9b7242")
+const HUD_PAPER := Color("f4dfbb")
 const CHARACTER_ORDER: Array[String] = ["q", "k", "shya", "ginger", "zc", "na1", "maddy", "signal", "aegis", "lenny"]
 const PASSIVE_NAMES := {"k_collapse": "沉浸坍缩", "shya_flash": "闪佑", "ginger_fist": "拳道", "zc_insect": "虫刻", "na1_gold": "金纵", "maddy_bag": "宝袋", "signal_mix": "混音", "aegis_oath": "守护誓约", "lenny_watch": "守望"}
 const SKILL_ICON_NAMES: Dictionary = {
 	"q_thunder_blessing": "thunder", "q_thunderstorm": "thunder", "q_thunder_guard": "shield",
 	"k_collapse": "brain", "k_brain": "brain", "k_strategy": "brain",
 	"shya_flash": "flash", "shya_break_flash": "flash",
-	"ginger_fist": "fist", "ginger_waist": "fist", "ginger_power": "fist",
+	"ginger_fist": "fist", "ginger_waist": "wave", "ginger_power": "thunder",
 	"zc_insect": "insect", "zc_frenzy": "insect",
 	"na1_gold": "gold", "na1_foresight": "compass", "na1_endless": "gold",
 	"maddy_bag": "compass", "maddy_explore": "compass", "maddy_reclaim": "compass",
@@ -72,6 +72,7 @@ var play_visual_running: bool = false
 
 var screen_root: Control
 var character_detail_label: Label
+var selection_stats_box: HBoxContainer
 var selection_skill_box: BoxContainer
 var selection_art: TextureRect
 var selection_backdrop: TextureRect
@@ -85,6 +86,16 @@ var turn_owner_id: int = -1
 var turn_cue: Tween
 var summary_label: Label
 var action_hint_label: Label
+var action_hint_icon: TextureRect
+var action_hint_kicker: Label
+var action_hint_mark: PanelContainer
+var last_action_hint_text: String = ""
+var feedback_banner: PanelContainer
+var feedback_banner_icon: TextureRect
+var feedback_banner_title: Label
+var feedback_banner_detail: Label
+var feedback_banner_tween: Tween
+var modal_entry_tween: Tween
 var resources_box: GridContainer
 var status_box: HFlowContainer
 var hud_status_box: HFlowContainer
@@ -114,6 +125,9 @@ var modal_layer: ColorRect
 var modal_title: Label
 var modal_description: Label
 var modal_actions: VBoxContainer
+var modal_panel: PanelContainer
+var modal_kicker: Label
+var last_response_key: String = ""
 
 
 func _ready() -> void:
@@ -140,6 +154,13 @@ func _ready() -> void:
 		_show_fatal_error("内容校验失败：\n%s" % "\n".join(catalog.get("validation_errors") as Array[String]))
 		return
 	_show_character_select(String(settings_result.get("error", "")))
+
+
+func _process(_delta: float) -> void:
+	if action_hint_label != null and is_instance_valid(action_hint_label):
+		if action_hint_label.text != last_action_hint_text:
+			last_action_hint_text = action_hint_label.text
+			_refresh_action_hint_visual()
 
 
 func _run_export_smoke() -> void:
@@ -195,27 +216,33 @@ func _show_character_select(message: String = "") -> void:
 	selection_backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	selection_backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	selection_backdrop.texture = load("res://assets/selection/heroes/%s.png" % selected_character_id) as Texture2D
-	selection_backdrop.modulate = Color(1.08, 1.02, 0.92)
+	selection_backdrop.modulate = Color(1.42, 1.24, 1.06)
 	selection_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	selection_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	background.add_child(selection_backdrop)
-	var shade := ColorRect.new(); shade.color = Color(0.008, 0.004, 0.002, 0.17); shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); shade.mouse_filter = Control.MOUSE_FILTER_IGNORE; background.add_child(shade)
+	var shade := ColorRect.new(); shade.color = Color(0.008, 0.004, 0.002, 0.04); shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); shade.mouse_filter = Control.MOUSE_FILTER_IGNORE; background.add_child(shade)
+	var impact_tint := ColorRect.new(); impact_tint.color = Color(1.0, 0.20, 0.025, 0.08); impact_tint.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); impact_tint.mouse_filter = Control.MOUSE_FILTER_IGNORE; background.add_child(impact_tint)
 	var top_left_fade := ColorRect.new(); top_left_fade.color = Color(0.015, 0.005, 0.002, 0.42); top_left_fade.position = Vector2(0, 0); top_left_fade.size = Vector2(490, 150); top_left_fade.mouse_filter = Control.MOUSE_FILTER_IGNORE; screen_root.add_child(top_left_fade)
 	var logo := _label(tr("崩坠牌局"), 44, Color("ffe4a4")); logo.position = Vector2(34, 20); logo.size = Vector2(390, 62); logo.add_theme_color_override("font_shadow_color", Color(0.10, 0.015, 0.0, 0.95)); logo.add_theme_constant_override("shadow_offset_x", 4); logo.add_theme_constant_override("shadow_offset_y", 4); screen_root.add_child(logo)
 	var logo_mark := _label("◆", 16, Color("e6b34e")); logo_mark.position = Vector2(186, 76); logo_mark.size = Vector2(32, 24); screen_root.add_child(logo_mark)
-	var detail_panel := _panel(Color(0.025, 0.012, 0.008, 0.78), Color("b9833d")); detail_panel.position = Vector2(782, 42); detail_panel.size = Vector2(458, 445); screen_root.add_child(detail_panel)
-	var detail_box := VBoxContainer.new(); detail_box.add_theme_constant_override("separation", 12); detail_panel.add_child(detail_box)
-	character_detail_label = _label("", 24, Color("fff0d0")); character_detail_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; character_detail_label.custom_minimum_size.y = 96; detail_box.add_child(character_detail_label)
+	var detail_panel := _panel(Color(0.025, 0.012, 0.008, 0.78), Color("d4a24d")); detail_panel.position = Vector2(760, 30); detail_panel.size = Vector2(480, 504); screen_root.add_child(detail_panel)
+	var detail_box := VBoxContainer.new(); detail_box.add_theme_constant_override("separation", 10); detail_panel.add_child(detail_box)
+	character_detail_label = _label("", 29, Color("fff0d0")); character_detail_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; character_detail_label.custom_minimum_size.y = 52; detail_box.add_child(character_detail_label)
+	selection_stats_box = HBoxContainer.new(); selection_stats_box.custom_minimum_size.y = 48; selection_stats_box.add_theme_constant_override("separation", 10); detail_box.add_child(selection_stats_box)
+	for stat_data: Array in [["heart.png", "生命", "HealthValue", Color("ef5b45")], ["shield.png", "体力", "StaminaValue", Color("f2bd47")], ["zap.png", "法力", "ManaValue", Color("4a9dff")]]:
+		var stat_chip := HBoxContainer.new(); stat_chip.size_flags_horizontal = Control.SIZE_EXPAND_FILL; stat_chip.add_theme_constant_override("separation", 6); selection_stats_box.add_child(stat_chip)
+		var stat_icon := TextureRect.new(); stat_icon.texture = load("res://assets/selection/stat_icons/%s" % String(stat_data[0])) as Texture2D; stat_icon.custom_minimum_size = Vector2(30, 30); stat_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; stat_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED; stat_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE; stat_chip.add_child(stat_icon)
+		var stat_label := _label("%s 0" % String(stat_data[1]), 19, stat_data[3]); stat_label.name = String(stat_data[2]); stat_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER; stat_chip.add_child(stat_label)
 	var line := ColorRect.new(); line.color = Color("d0a05a"); line.custom_minimum_size.y = 2; detail_box.add_child(line)
 	var skill_scroll := ScrollContainer.new(); skill_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL; skill_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED; detail_box.add_child(skill_scroll)
 	selection_skill_box = HBoxContainer.new(); selection_skill_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL; selection_skill_box.add_theme_constant_override("separation", 10); skill_scroll.add_child(selection_skill_box)
-	start_button = Button.new(); start_button.text = tr("确认出战"); start_button.custom_minimum_size.y = 64; start_button.add_theme_font_size_override("font_size", 24); start_button.pressed.connect(_start_new_match); detail_box.add_child(start_button); _style_selection_button(start_button)
-	var roster := HBoxContainer.new(); roster.position = Vector2(24, 548); roster.size = Vector2(1232, 154); roster.add_theme_constant_override("separation", 7); screen_root.add_child(roster)
+	start_button = Button.new(); start_button.text = tr("确认出战"); start_button.custom_minimum_size.y = 78; start_button.add_theme_font_size_override("font_size", 30); start_button.pressed.connect(_start_new_match); detail_box.add_child(start_button); _style_selection_button(start_button)
+	var roster := HBoxContainer.new(); roster.position = Vector2(16, 530); roster.size = Vector2(1248, 172); roster.add_theme_constant_override("separation", 5); screen_root.add_child(roster)
 	var group := ButtonGroup.new(); character_buttons.clear()
 	for character_id: String in CHARACTER_ORDER:
 		var definition: Dictionary = catalog.call("staged_character", character_id) as Dictionary
-		var button := Button.new(); button.custom_minimum_size = Vector2(0, 148); button.size_flags_horizontal = Control.SIZE_EXPAND_FILL; button.toggle_mode = true; button.button_group = group; button.text = String(definition.get("name", character_id)); button.clip_text = true; button.add_theme_font_size_override("font_size", 13); button.add_theme_stylebox_override("normal", _style_box(Color(0.035, 0.022, 0.015, 0.82), Color("8c6a3d"), 7, 2)); button.add_theme_stylebox_override("hover", _style_box(Color(0.16, 0.08, 0.03, 0.9), Color("e3b768"), 7, 2)); button.add_theme_stylebox_override("pressed", _style_box(Color(0.28, 0.12, 0.035, 0.95), Color("ffd36d"), 7, 3))
-		var portrait := TextureRect.new(); portrait.name = "Portrait"; portrait.texture = load("res://assets/selection/%s.png" % character_id) as Texture2D; portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED; portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE; button.add_child(portrait); portrait.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); portrait.offset_left = 5; portrait.offset_right = -5; portrait.offset_top = 5; portrait.offset_bottom = -31
+		var button := Button.new(); button.custom_minimum_size = Vector2(0, 168); button.size_flags_horizontal = Control.SIZE_EXPAND_FILL; button.toggle_mode = true; button.button_group = group; button.text = ""; button.tooltip_text = String(definition.get("name", character_id)); button.clip_text = true; button.add_theme_stylebox_override("normal", _style_box(Color(0.035, 0.022, 0.015, 0.82), Color("8c6a3d"), 7, 2)); button.add_theme_stylebox_override("hover", _style_box(Color(0.16, 0.08, 0.03, 0.9), Color("e3b768"), 7, 2)); button.add_theme_stylebox_override("pressed", _style_box(Color(0.28, 0.12, 0.035, 0.95), Color("ffd36d"), 7, 3))
+		var portrait := TextureRect.new(); portrait.name = "Portrait"; portrait.texture = load("res://assets/selection/%s.png" % character_id) as Texture2D; portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED; portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE; button.add_child(portrait); portrait.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); portrait.offset_left = 5; portrait.offset_right = -5; portrait.offset_top = 5; portrait.offset_bottom = -5
 		roster.add_child(button); button.pressed.connect(_select_character.bind(character_id)); character_buttons[character_id] = button
 	var footer := HBoxContainer.new(); footer.position = Vector2(34, 108); footer.size = Vector2(320, 42); footer.add_theme_constant_override("separation", 8); screen_root.add_child(footer)
 	if not message.is_empty():
@@ -370,6 +397,7 @@ func _select_character(character_id: String) -> void:
 	if hero_texture == null:
 		hero_texture = (character_buttons[character_id].get_node("Portrait") as TextureRect).texture
 	selection_backdrop.texture = hero_texture
+	selection_backdrop.modulate = Color(1.42, 1.24, 1.06)
 	if character_detail_label == null:
 		return
 	var character_definition: Dictionary = catalog.call("staged_character", character_id) as Dictionary
@@ -389,12 +417,16 @@ func _select_character(character_id: String) -> void:
 	var skill_names: Array[String] = []
 	for skill_entry: Dictionary in skill_entries:
 		skill_names.append(String(skill_entry.get("line", "")).split("\n", false, 1)[0])
-	character_detail_label.text = "%s  |  %s\n%s%s\n%s" % [
-		String(character_definition.get("name", character_id)),
-		_character_professions(character_definition),
-		tr("生命 %d · 体力 %d · 法力 %d") % [int(character_definition.get("health", 0)), int(character_definition.get("stamina", 0)), int(character_definition.get("mana", 0))],
-		tr(armor_text), " · ".join(skill_names)
-	]
+	var detail_title := "%s  |  %s" % [String(character_definition.get("name", character_id)), _character_professions(character_definition)]
+	character_detail_label.text = "%s\n%s%s\n%s" % [detail_title, tr("生命 %d · 体力 %d · 法力 %d") % [int(character_definition.get("health", 0)), int(character_definition.get("stamina", 0)), int(character_definition.get("mana", 0))], tr(armor_text), " · ".join(skill_names)]
+	character_detail_label.visible_characters = detail_title.length()
+	if selection_stats_box != null:
+		var health_stat := selection_stats_box.find_child("HealthValue", true, false) as Label
+		var stamina_stat := selection_stats_box.find_child("StaminaValue", true, false) as Label
+		var mana_stat := selection_stats_box.find_child("ManaValue", true, false) as Label
+		if health_stat != null: health_stat.text = "%s %d" % [tr("生命"), int(character_definition.get("health", 0))]
+		if stamina_stat != null: stamina_stat.text = "%s %d" % [tr("体力"), int(character_definition.get("stamina", 0))]
+		if mana_stat != null: mana_stat.text = "%s %d" % [tr("法力"), int(character_definition.get("mana", 0))]
 	if selection_skill_box != null:
 		for child in selection_skill_box.get_children(): child.queue_free()
 		for skill_entry: Dictionary in skill_entries:
@@ -427,6 +459,13 @@ func _character_ability(title: String, description: String) -> String:
 
 func _skill_icon_path(skill_id: String) -> String:
 	return _skill_icon_asset(String(SKILL_ICON_NAMES.get(skill_id, "brain")))
+
+
+func _load_raw_texture(path: String) -> Texture2D:
+	var image := Image.new()
+	if image.load(path) == OK:
+		return ImageTexture.create_from_image(image)
+	return null
 
 
 func _skill_icon_asset(icon_name: String) -> String:
@@ -480,6 +519,7 @@ func _continue_match() -> void:
 func _build_match_screen() -> void:
 	_clear_screen()
 	turn_owner_id = -1
+	last_response_key = ""
 	if turn_cue != null and turn_cue.is_valid():
 		turn_cue.kill()
 	last_hand_ids.clear()
@@ -523,6 +563,7 @@ func _build_match_screen() -> void:
 	_build_equip_dock(body)
 	_build_drawer(body)
 	_build_area_panel(body)
+	_build_feedback_banner(body)
 	last_play_button = CardInspectButtonScript.new() as Button
 	last_play_button.name = "LastPublicPlay"
 	last_play_button.visible = false
@@ -554,46 +595,63 @@ func _build_top_bar() -> Control:
 	var panel_style: StyleBoxFlat = panel.get_theme_stylebox("panel") as StyleBoxFlat
 	panel_style.corner_radius_bottom_left = 0
 	panel_style.corner_radius_bottom_right = 0
-	panel_style.content_margin_top = 2
-	panel_style.content_margin_bottom = 2
-	panel.custom_minimum_size.y = 58
+	panel_style.border_width_bottom = 2
+	panel_style.content_margin_left = 10
+	panel_style.content_margin_right = 10
+	panel_style.content_margin_top = 4
+	panel_style.content_margin_bottom = 4
+	panel.custom_minimum_size.y = 54
 	var bar: HBoxContainer = HBoxContainer.new()
-	bar.add_theme_constant_override("separation", 12)
+	bar.add_theme_constant_override("separation", 8)
 	panel.add_child(bar)
+	var phase_plate := PanelContainer.new()
+	phase_plate.custom_minimum_size.x = 250
+	phase_plate.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var phase_style := _style_box(Color("202630"), HUD_BRASS.darkened(0.18), 7, 1)
+	phase_style.border_width_left = 3
+	phase_style.content_margin_left = 11
+	phase_style.content_margin_right = 11
+	phase_style.content_margin_top = 4
+	phase_style.content_margin_bottom = 4
+	phase_plate.add_theme_stylebox_override("panel", phase_style)
+	bar.add_child(phase_plate)
 	var turn := VBoxContainer.new()
-	turn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	turn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	turn.add_theme_constant_override("separation", 1)
-	bar.add_child(turn)
-	turn_phase_label = _label("", 20, HUD_PAPER)
+	turn.add_theme_constant_override("separation", 0)
+	phase_plate.add_child(turn)
+	turn_phase_label = _label("", 19, HUD_PAPER)
 	turn_phase_label.add_theme_font_override("font", _hud_heading_font())
 	turn_phase_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	turn.add_child(turn_phase_label)
-	summary_label = _label("", 13, Color("c6b29b"))
+	summary_label = _label("", 12, COLORS["muted"] as Color)
 	summary_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	turn.add_child(summary_label)
 	opponents_box = HBoxContainer.new()
-	opponents_box.add_theme_constant_override("separation", 6)
+	opponents_box.add_theme_constant_override("separation", 5)
 	bar.add_child(opponents_box)
 	var settings_button: Button = Button.new()
 	settings_button.text = "设置"
+	settings_button.tooltip_text = "设置"
+	settings_button.icon = load("res://assets/third_party/lucide/settings.svg") as Texture2D
 	_style_table_button(settings_button, true)
-	settings_button.custom_minimum_size = Vector2(42, 38)
+	settings_button.custom_minimum_size = Vector2(64, 44)
 	settings_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	settings_button.pressed.connect(_open_settings)
 	bar.add_child(settings_button)
 	var debug_button: Button = Button.new()
 	debug_button.text = "对局信息"
+	debug_button.tooltip_text = "查看对局信息"
+	debug_button.icon = load("res://assets/third_party/lucide/scroll-text.svg") as Texture2D
 	_style_table_button(debug_button, true)
-	debug_button.custom_minimum_size = Vector2(42, 38)
+	debug_button.custom_minimum_size = Vector2(72, 44)
 	debug_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	debug_button.pressed.connect(_open_debug_info)
 	bar.add_child(debug_button)
 	var help_button: Button = Button.new()
 	help_button.text = "?"
-	_style_table_button(help_button, true)
 	help_button.tooltip_text = "查看回合规则"
-	help_button.custom_minimum_size = Vector2(42, 38)
+	_style_table_button(help_button, true)
+	help_button.custom_minimum_size = Vector2(44, 44)
 	help_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	help_button.pressed.connect(_open_tutorial)
 	bar.add_child(help_button)
@@ -775,9 +833,9 @@ func _confirm_area_direction(option: String) -> void:
 func _build_equip_dock(body: Control) -> void:
 	equip_dock = PanelContainer.new()
 	equip_dock.name = "EquipDock"
-	var dock_style := _style_box(Color(0.11, 0.085, 0.075, 0.92), HUD_BRASS, 8, 1)
-	dock_style.content_margin_left = 10.0
-	dock_style.content_margin_right = 10.0
+	var dock_style := _style_box(Color(0.08, 0.10, 0.14, 0.96), HUD_BRASS, 8, 1)
+	dock_style.content_margin_left = 9.0
+	dock_style.content_margin_right = 9.0
 	dock_style.content_margin_top = 8.0
 	dock_style.content_margin_bottom = 8.0
 	dock_style.shadow_size = 10
@@ -788,8 +846,8 @@ func _build_equip_dock(body: Control) -> void:
 	equip_dock.anchor_bottom = 1.0
 	equip_dock.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	equip_dock.offset_left = 10
-	equip_dock.offset_right = 218
-	equip_dock.offset_top = -170
+	equip_dock.offset_right = 204
+	equip_dock.offset_top = -156
 	equip_dock.offset_bottom = -8
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 5)
@@ -905,25 +963,25 @@ func _toggle_drawer(kind: String, focus_board: bool = true) -> void:
 
 
 func _build_hand_band() -> Control:
-	var panel := _panel(Color("1b1310"), HUD_BRASS)
+	var panel := _panel(Color("11151e"), HUD_BRASS)
 	hand_band = panel
 	var text_scale := float(settings.get("text_scale", 1.0))
-	panel.custom_minimum_size.y = lerpf(212, 236, clampf((text_scale - 1.0) / 0.35, 0.0, 1.0))
+	panel.custom_minimum_size.y = lerpf(190, 208, clampf((text_scale - 1.0) / 0.35, 0.0, 1.0))
 	var panel_style: StyleBoxFlat = panel.get_theme_stylebox("panel") as StyleBoxFlat
 	panel_style.corner_radius_top_left = 0
 	panel_style.corner_radius_top_right = 0
 	panel_style.border_width_top = 2
-	panel_style.content_margin_left = 16
-	panel_style.content_margin_right = 16
-	panel_style.content_margin_top = 8
-	panel_style.content_margin_bottom = 8
+	panel_style.content_margin_left = 12
+	panel_style.content_margin_right = 12
+	panel_style.content_margin_top = 6
+	panel_style.content_margin_bottom = 6
 	var row: HBoxContainer = HBoxContainer.new()
-	row.add_theme_constant_override("separation", 14)
+	row.add_theme_constant_override("separation", 10)
 	panel.add_child(row)
 	var resource_column := VBoxContainer.new()
-	resource_column.custom_minimum_size.x = 206
+	resource_column.custom_minimum_size.x = 194
 	resource_column.size_flags_vertical = Control.SIZE_SHRINK_END
-	resource_column.add_theme_constant_override("separation", 6)
+	resource_column.add_theme_constant_override("separation", 4)
 	row.add_child(resource_column)
 	resources_box = GridContainer.new()
 	resources_box.columns = 3
@@ -950,17 +1008,40 @@ func _build_hand_band() -> Control:
 	row.add_child(hand_column)
 	var hint_bar := PanelContainer.new()
 	hint_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var hint_style := _style_box(Color("241d19"), HUD_BRASS.darkened(0.22), 4, 1)
-	hint_style.content_margin_left = 14.0
-	hint_style.content_margin_right = 14.0
+	var hint_style := _style_box(Color("171d27"), HUD_BRASS.darkened(0.18), 6, 1)
+	hint_style.border_width_left = 3
+	hint_style.content_margin_left = 8.0
+	hint_style.content_margin_right = 10.0
 	hint_style.content_margin_top = 3.0
 	hint_style.content_margin_bottom = 3.0
 	hint_bar.add_theme_stylebox_override("panel", hint_style)
 	hand_column.add_child(hint_bar)
+	var hint_row := HBoxContainer.new()
+	hint_row.add_theme_constant_override("separation", 8)
+	hint_bar.add_child(hint_row)
+	action_hint_mark = PanelContainer.new()
+	action_hint_mark.custom_minimum_size = Vector2(29, 29)
+	var mark_style := _style_box(Color("3c2a1c"), COLORS["gold"] as Color, 7, 1)
+	mark_style.content_margin_left = 4.0
+	mark_style.content_margin_right = 4.0
+	mark_style.content_margin_top = 4.0
+	mark_style.content_margin_bottom = 4.0
+	action_hint_mark.add_theme_stylebox_override("panel", mark_style)
+	hint_row.add_child(action_hint_mark)
+	action_hint_icon = _icon_rect("res://assets/third_party/lucide/sparkles.svg", 17)
+	action_hint_icon.modulate = COLORS["gold"] as Color
+	action_hint_mark.add_child(action_hint_icon)
+	var hint_copy := VBoxContainer.new()
+	hint_copy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hint_copy.add_theme_constant_override("separation", 0)
+	hint_row.add_child(hint_copy)
+	action_hint_kicker = _label("NEXT", 9, COLORS["gold"] as Color)
+	action_hint_kicker.add_theme_font_override("font", _hud_heading_font())
+	hint_copy.add_child(action_hint_kicker)
 	action_hint_label = _label("", 14, HUD_PAPER)
-	action_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	action_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	action_hint_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	hint_bar.add_child(action_hint_label)
+	hint_copy.add_child(action_hint_label)
 	var scroll: ScrollContainer = ScrollContainer.new()
 	hand_scroll = scroll
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
@@ -974,14 +1055,14 @@ func _build_hand_band() -> Control:
 	hand_box.sort_children.connect(_arrange_fan, CONNECT_DEFERRED)
 	scroll.add_child(hand_box)
 	var end_column: VBoxContainer = VBoxContainer.new()
-	end_column.custom_minimum_size.x = 202
+	end_column.custom_minimum_size.x = 184
 	end_column.size_flags_vertical = Control.SIZE_SHRINK_END
 	end_column.add_theme_constant_override("separation", 6)
 	row.add_child(end_column)
 	skills_button = Button.new()
 	skills_button.text = "技能"
 	skills_button.icon = load("res://assets/third_party/lucide/sparkles.svg") as Texture2D
-	skills_button.custom_minimum_size.y = 40
+	skills_button.custom_minimum_size.y = 36
 	_style_table_button(skills_button)
 	skills_button.pressed.connect(_toggle_drawer.bind("combat"))
 	end_column.add_child(skills_button)
@@ -999,7 +1080,7 @@ func _build_hand_band() -> Control:
 		_style_table_button(button, true)
 	end_turn_button = Button.new()
 	end_turn_button.text = "结束回合"
-	end_turn_button.custom_minimum_size.y = 44
+	end_turn_button.custom_minimum_size.y = 42
 	end_turn_button.add_theme_font_override("font", _hud_heading_font())
 	var end_normal := _style_box(Color("dfa866"), Color("ffe8bd"), 6, 1)
 	end_normal.shadow_size = 6
@@ -1015,6 +1096,152 @@ func _build_hand_band() -> Control:
 	end_turn_button.pressed.connect(_submit_end_turn)
 	end_column.add_child(end_turn_button)
 	return panel
+
+
+func _build_feedback_banner(body: Control) -> void:
+	feedback_banner = PanelContainer.new()
+	feedback_banner.name = "CombatFeedbackBanner"
+	feedback_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	feedback_banner.visible = false
+	feedback_banner.anchor_left = 0.5
+	feedback_banner.anchor_right = 0.5
+	feedback_banner.offset_left = -190
+	feedback_banner.offset_right = 190
+	feedback_banner.offset_top = 14
+	feedback_banner.offset_bottom = 76
+	var banner_style := _style_box(Color("111722"), HUD_BRASS, 9, 1)
+	banner_style.border_width_top = 3
+	banner_style.shadow_size = 14
+	banner_style.shadow_color = Color(0.0, 0.0, 0.0, 0.46)
+	banner_style.content_margin_left = 12.0
+	banner_style.content_margin_right = 12.0
+	banner_style.content_margin_top = 6.0
+	banner_style.content_margin_bottom = 6.0
+	feedback_banner.add_theme_stylebox_override("panel", banner_style)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 9)
+	feedback_banner.add_child(row)
+	feedback_banner_icon = _icon_rect("res://assets/third_party/lucide/zap.svg", 22)
+	feedback_banner_icon.custom_minimum_size = Vector2(27, 27)
+	feedback_banner_icon.modulate = COLORS["gold"] as Color
+	row.add_child(feedback_banner_icon)
+	var copy := VBoxContainer.new()
+	copy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	copy.add_theme_constant_override("separation", 0)
+	row.add_child(copy)
+	feedback_banner_title = _label("", 17, HUD_PAPER)
+	feedback_banner_title.add_theme_font_override("font", _hud_heading_font())
+	copy.add_child(feedback_banner_title)
+	feedback_banner_detail = _label("", 11, COLORS["muted"] as Color)
+	feedback_banner_detail.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	copy.add_child(feedback_banner_detail)
+	body.add_child(feedback_banner)
+	feedback_banner.pivot_offset = Vector2(190.0, 31.0)
+
+
+func _refresh_action_hint_visual() -> void:
+	if action_hint_icon == null or not is_instance_valid(action_hint_icon):
+		return
+	var text := action_hint_label.text
+	var icon_name := "sparkles"
+	var accent: Color = COLORS["gold"] as Color
+	if text.contains("不足") or text.contains("不可") or text.contains("取消"):
+		icon_name = "shield"
+		accent = COLORS["danger"] as Color
+	elif text.contains("移动") or text.contains("路径"):
+		icon_name = "move"
+		accent = Color("8bc8f2")
+	elif text.contains("目标") or text.contains("高亮") or text.contains("方向"):
+		icon_name = "zap"
+		accent = Color("f2c46f")
+	elif text.contains("结算") or text.contains("决策"):
+		icon_name = "sparkles"
+		accent = Color("bca9f4")
+	action_hint_icon.texture = load("res://assets/third_party/lucide/%s.svg" % icon_name) as Texture2D
+	action_hint_icon.modulate = accent
+	action_hint_kicker.add_theme_color_override("font_color", accent)
+	var mark_style := action_hint_mark.get_theme_stylebox("panel") as StyleBoxFlat
+	if mark_style != null:
+		mark_style.bg_color = Color(accent.r, accent.g, accent.b, 0.18)
+		mark_style.border_color = accent
+
+
+func _show_feedback_banner(event: Dictionary) -> void:
+	if feedback_banner == null or not is_instance_valid(feedback_banner):
+		return
+	var event_type := String(event.get("type", ""))
+	if event_type not in ["damage", "healed", "defeated", "action_canceled", "armor_changed"]:
+		return
+	var payload: Dictionary = event.get("payload", {}) as Dictionary
+	var amount := int(payload.get("amount", 0))
+	var title := ""
+	var detail := ""
+	var accent: Color = COLORS["gold"] as Color
+	var icon_name := "zap"
+	var target_id := int(payload.get("target_id", payload.get("player_id", -1)))
+	var target_name := ""
+	if target_id >= 0 and state != null:
+		target_name = tr(String((state.call("player", target_id) as Dictionary).get("name", "")))
+	match event_type:
+		"damage":
+			title = tr("命中 · %d") % amount
+			accent = COLORS["danger"] as Color
+			icon_name = "zap"
+			detail = target_name if not target_name.is_empty() else tr("目标")
+		"healed":
+			title = tr("恢复 · %d") % amount
+			accent = COLORS["success"] as Color
+			icon_name = "heart"
+			detail = target_name if not target_name.is_empty() else tr("队伍")
+		"defeated":
+			title = tr("击败")
+			accent = COLORS["gold"] as Color
+			icon_name = "sparkles"
+			detail = target_name
+		"action_canceled":
+			title = tr("行动被抵消")
+			accent = Color("c8a8e9")
+			icon_name = "shield"
+			detail = target_name
+		"armor_changed":
+			title = tr("护甲") + (" +%d" % amount if amount >= 0 else " %d" % amount)
+			accent = Color("d4dce9")
+			icon_name = "shield"
+			detail = target_name
+	if title.is_empty():
+		return
+	feedback_banner_title.text = title
+	feedback_banner_detail.text = detail
+	feedback_banner_icon.texture = load("res://assets/third_party/lucide/%s.svg" % icon_name) as Texture2D
+	feedback_banner_icon.modulate = accent
+	var style := feedback_banner.get_theme_stylebox("panel") as StyleBoxFlat
+	if style != null:
+		style.border_color = accent
+		style.border_width_top = 3
+	feedback_banner.modulate = Color(1, 1, 1, 1)
+	feedback_banner.show()
+	if feedback_banner_tween != null and feedback_banner_tween.is_valid():
+		feedback_banner_tween.kill()
+	feedback_banner.modulate.a = 0.0
+	var reduced_motion := bool(settings.get("reduced_motion", false))
+	feedback_banner.scale = Vector2.ONE if reduced_motion else Vector2(0.86, 0.86)
+	feedback_banner_icon.scale = Vector2.ONE if reduced_motion else Vector2(0.72, 0.72)
+	feedback_banner_tween = create_tween().bind_node(feedback_banner)
+	if reduced_motion:
+		feedback_banner_tween.tween_property(feedback_banner, "modulate:a", 1.0, 0.12)
+		feedback_banner_tween.tween_interval(0.18)
+		feedback_banner_tween.tween_property(feedback_banner, "modulate:a", 0.0, 0.22)
+	else:
+		feedback_banner_tween.set_parallel(true)
+		feedback_banner_tween.tween_property(feedback_banner, "modulate:a", 1.0, 0.10)
+		feedback_banner_tween.tween_property(feedback_banner, "scale", Vector2(1.08, 1.08), 0.12).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		feedback_banner_tween.tween_property(feedback_banner_icon, "scale", Vector2(1.22, 1.22), 0.09).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		feedback_banner_tween.set_parallel(false)
+		feedback_banner_tween.tween_property(feedback_banner, "scale", Vector2.ONE, 0.11).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+		feedback_banner_tween.tween_property(feedback_banner_icon, "scale", Vector2.ONE, 0.11).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+		feedback_banner_tween.tween_interval(0.68)
+		feedback_banner_tween.tween_property(feedback_banner, "modulate:a", 0.0, 0.24)
+	feedback_banner_tween.finished.connect(feedback_banner.hide)
 
 
 func _refresh_match_ui() -> void:
@@ -1110,6 +1337,7 @@ func _refresh_turn_phase() -> void:
 	turn_phase_label.add_theme_color_override("font_color", phase_color)
 	if not finished and turn_owner_id >= 0 and owner >= 0 and owner != turn_owner_id and (owner == 0 or turn_owner_id == 0):
 		audio_feedback.play_turn_handoff(owner == 0)
+		_show_turn_handoff_banner(owner == 0)
 		if not bool(settings.get("reduced_motion", false)):
 			if turn_cue != null and turn_cue.is_valid():
 				turn_cue.kill()
@@ -1118,6 +1346,42 @@ func _refresh_turn_phase() -> void:
 			turn_cue.tween_property(turn_phase_label, "modulate:a", 1.0, 0.22).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
 	turn_owner_id = owner
 
+
+func _show_turn_handoff_banner(is_your_turn: bool) -> void:
+	if feedback_banner == null or not is_instance_valid(feedback_banner):
+		return
+	feedback_banner_title.text = tr("你的回合 · 可行动") if is_your_turn else tr("对手回合 · 轮到你选择")
+	feedback_banner_detail.text = tr("选择手牌、技能或移动格") if is_your_turn else tr("准备响应或观察对手行动")
+	feedback_banner_icon.texture = load("res://assets/third_party/lucide/sparkles.svg" if is_your_turn else "res://assets/third_party/lucide/eye-off.svg") as Texture2D
+	var accent := COLORS["gold"] as Color if is_your_turn else COLORS["muted"] as Color
+	feedback_banner_icon.modulate = accent
+	var style := feedback_banner.get_theme_stylebox("panel") as StyleBoxFlat
+	if style != null:
+		style.border_color = accent
+		style.border_width_top = 3
+	feedback_banner.show()
+	if feedback_banner_tween != null and feedback_banner_tween.is_valid():
+		feedback_banner_tween.kill()
+	feedback_banner.modulate.a = 0.0
+	var reduced_motion := bool(settings.get("reduced_motion", false))
+	feedback_banner.scale = Vector2.ONE if reduced_motion else Vector2(0.90, 0.90)
+	feedback_banner_icon.scale = Vector2.ONE if reduced_motion else Vector2(0.82, 0.82)
+	feedback_banner_tween = create_tween().bind_node(feedback_banner)
+	if reduced_motion:
+		feedback_banner_tween.tween_property(feedback_banner, "modulate:a", 1.0, 0.14)
+		feedback_banner_tween.tween_interval(0.20)
+		feedback_banner_tween.tween_property(feedback_banner, "modulate:a", 0.0, 0.24)
+	else:
+		feedback_banner_tween.set_parallel(true)
+		feedback_banner_tween.tween_property(feedback_banner, "modulate:a", 1.0, 0.13)
+		feedback_banner_tween.tween_property(feedback_banner, "scale", Vector2(1.06, 1.06), 0.15).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		feedback_banner_tween.tween_property(feedback_banner_icon, "scale", Vector2(1.16, 1.16), 0.12).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		feedback_banner_tween.set_parallel(false)
+		feedback_banner_tween.tween_property(feedback_banner, "scale", Vector2.ONE, 0.11).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+		feedback_banner_tween.tween_property(feedback_banner_icon, "scale", Vector2.ONE, 0.11).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+		feedback_banner_tween.tween_interval(0.68)
+		feedback_banner_tween.tween_property(feedback_banner, "modulate:a", 0.0, 0.24)
+	feedback_banner_tween.finished.connect(feedback_banner.hide)
 
 func _refresh_resources() -> void:
 	_clear_children(resources_box)
@@ -1246,9 +1510,9 @@ func _refresh_opponents() -> void:
 	for player_id: int in range(1, 4):
 		var opponent: Dictionary = state.call("player", player_id) as Dictionary
 		var row: Button = Button.new()
-		row.custom_minimum_size = Vector2(138, 48)
+		row.custom_minimum_size = Vector2(112, 44)
 		_style_table_button(row, true)
-		row.add_theme_font_size_override("font_size", int(13.0 * float(settings.get("text_scale", 1.0))))
+		row.add_theme_font_size_override("font_size", int(11.5 * float(settings.get("text_scale", 1.0))))
 		var alive := bool(opponent.get("alive", false))
 		var is_acting := alive and not finished and player_id == active_id
 		var status_color: Color = COLORS["ink"] if alive else COLORS["muted"]
@@ -1273,7 +1537,7 @@ func _refresh_opponents() -> void:
 		for style_name: String in ["normal", "pressed", "hover", "disabled"]:
 			var compact_style := row.get_theme_stylebox(style_name).duplicate() as StyleBoxFlat
 			compact_style.content_margin_top = 1
-			compact_style.content_margin_bottom = 6
+			compact_style.content_margin_bottom = 5
 			compact_style.content_margin_left = 6
 			compact_style.content_margin_right = 6
 			row.add_theme_stylebox_override(style_name, compact_style)
@@ -2223,6 +2487,7 @@ func _collect_events() -> void:
 			audio_feedback.play_match_event(event)
 		if board_view != null and is_instance_valid(board_view):
 			board_view.show_match_event(event)
+		_show_feedback_banner(event)
 		var payload: Dictionary = event.get("payload", {}) as Dictionary
 		var message: String = String(payload.get("message", ""))
 		if not message.is_empty():
@@ -2295,17 +2560,21 @@ func _build_modal_layer() -> void:
 	var center: CenterContainer = CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	modal_layer.add_child(center)
-	var panel: PanelContainer = _panel(COLORS["surface_high"] as Color, COLORS["gold"] as Color)
-	panel.custom_minimum_size = Vector2(640, minf(600, get_viewport_rect().size.y - 64))
-	center.add_child(panel)
+	modal_panel = _panel(COLORS["surface_high"] as Color, COLORS["gold"] as Color)
+	modal_panel.custom_minimum_size = Vector2(640, minf(600, get_viewport_rect().size.y - 64))
+	center.add_child(modal_panel)
 	var content_scroll := ScrollContainer.new()
 	content_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	content_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	panel.add_child(content_scroll)
+	modal_panel.add_child(content_scroll)
 	var box: VBoxContainer = VBoxContainer.new()
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_theme_constant_override("separation", 14)
 	content_scroll.add_child(box)
+	modal_kicker = _label("DECISION", 10, COLORS["gold"] as Color)
+	modal_kicker.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	modal_kicker.add_theme_font_override("font", _hud_heading_font())
+	box.add_child(modal_kicker)
 	modal_title = _label("", 24, COLORS["ink"] as Color)
 	modal_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	modal_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -2323,6 +2592,16 @@ func _refresh_blocking_modal() -> void:
 	if modal_layer == null or settings_open:
 		return
 	_clear_children(modal_actions)
+	if modal_kicker != null:
+		modal_kicker.text = "DECISION"
+		modal_kicker.add_theme_color_override("font_color", COLORS["gold"] as Color)
+	if modal_panel != null:
+		modal_panel.custom_minimum_size.x = 640
+		var base_style := modal_panel.get_theme_stylebox("panel") as StyleBoxFlat
+		if base_style != null:
+			base_style.border_color = COLORS["gold"] as Color
+			base_style.border_width_top = 1
+			base_style.shadow_size = 10
 	var pending_discard: Dictionary = state.get("pending_discard") as Dictionary
 	var pending_skill_discard: Dictionary = state.get("pending_skill_discard") as Dictionary
 	var pending_skill_choice: Dictionary = state.get("pending_skill_choice") as Dictionary
@@ -2590,18 +2869,62 @@ func _refresh_blocking_modal() -> void:
 	var pending_action: Dictionary = state.get("pending_action") as Dictionary
 	if not pending_action.is_empty() and int(pending_action.get("responder_id", -1)) == 0:
 		modal_layer.visible = true
+		if modal_kicker != null:
+			modal_kicker.text = "RESPONSE WINDOW"
+			modal_kicker.add_theme_color_override("font_color", Color("c8a8e9"))
+		if modal_panel != null:
+			modal_panel.custom_minimum_size.x = 560
+			var response_style := modal_panel.get_theme_stylebox("panel") as StyleBoxFlat
+			if response_style != null:
+				response_style.border_color = Color("c8a8e9")
+				response_style.border_width_top = 4
+				response_style.shadow_size = 18
 		modal_title.text = "响应机会"
 		var source: Dictionary = state.call("player", int(pending_action.get("source_id", -1))) as Dictionary
 		var definition: Dictionary = pending_action.get("definition", {}) as Dictionary
-		modal_description.text = "%s 对你使用【%s】。你最多响应一次。" % [String(source.get("name", "")), String(definition.get("name", definition.get("id", "行动")))]
+		var response_key := "%s:%s" % [str(pending_action.get("source_id", "")), str(definition.get("id", definition.get("name", "")))]
+		var response_is_new := response_key != last_response_key
+		if response_is_new:
+			last_response_key = response_key
+			if audio_feedback != null:
+				audio_feedback.play_response_window()
+			_animate_response_window()
+		else:
+			modal_layer.modulate = Color.WHITE
+			modal_panel.scale = Vector2.ONE
+		modal_description.text = "%s 对你使用【%s】。选择一次响应，或让行动继续。" % [String(source.get("name", "")), String(definition.get("name", definition.get("id", "行动")))]
 		for command: Dictionary in state.call("legal_commands", 0) as Array[Dictionary]:
 			var card_id: String = String((command.get("payload", {}) as Dictionary).get("card_id", ""))
 			var button: Button = Button.new()
-			button.text = "不响应" if card_id.is_empty() else ("移除场上2个闪光并无效" if card_id == "shya_flash_negate" else "使用【%s】" % String((catalog.call("resolve_card", card_id) as Dictionary).get("name", card_id)))
+			button.custom_minimum_size.y = 52
+			button.icon = load("res://assets/third_party/lucide/shield.svg" if card_id.is_empty() else "res://assets/third_party/lucide/sparkles.svg") as Texture2D
+			button.text = "不响应 · 让行动继续" if card_id.is_empty() else ("移除场上2个闪光并无效" if card_id == "shya_flash_negate" else "使用【%s】" % String((catalog.call("resolve_card", card_id) as Dictionary).get("name", card_id)))
+			_style_table_button(button, card_id.is_empty())
 			button.pressed.connect(_submit_human_command.bind(command))
 			modal_actions.add_child(button)
 		return
 	modal_layer.visible = false
+	last_response_key = ""
+
+
+func _animate_response_window() -> void:
+	if modal_layer == null or modal_panel == null:
+		return
+	if bool(settings.get("reduced_motion", false)):
+		modal_layer.modulate = Color.WHITE
+		modal_panel.scale = Vector2.ONE
+		return
+	if modal_entry_tween != null and modal_entry_tween.is_valid():
+		modal_entry_tween.kill()
+	modal_panel.pivot_offset = modal_panel.size * 0.5
+	modal_layer.modulate = Color(1.0, 1.0, 1.0, 0.0)
+	modal_panel.scale = Vector2(0.90, 0.90)
+	modal_entry_tween = create_tween().bind_node(modal_panel)
+	modal_entry_tween.set_parallel(true)
+	modal_entry_tween.tween_property(modal_layer, "modulate:a", 1.0, 0.13)
+	modal_entry_tween.tween_property(modal_panel, "scale", Vector2(1.045, 1.045), 0.17).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	modal_entry_tween.set_parallel(false)
+	modal_entry_tween.tween_property(modal_panel, "scale", Vector2.ONE, 0.10).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
 
 
 func _toggle_discard_selection(index: int) -> void:
@@ -3146,29 +3469,57 @@ func _hud_heading_font() -> FontVariation:
 
 func _resource_chip(title: String, value: String, color: Color, tooltip: String = "") -> Control:
 	var chip := VBoxContainer.new()
-	chip.custom_minimum_size.x = 56
+	chip.custom_minimum_size.x = 58
 	chip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	chip.add_theme_constant_override("separation", 2)
 	chip.tooltip_text = tooltip if not tooltip.is_empty() else title
+	var compat_label := _label(title, 1, color)
+	compat_label.visible = false
+	chip.add_child(compat_label)
+	var title_row := HBoxContainer.new()
+	title_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	title_row.add_theme_constant_override("separation", 3)
+	var icon_name := {"生命": "heart", "体力": "swords", "法力": "zap", "护甲": "shield", "金币": "coins"}.get(title, "sparkles") as String
+	var icon := _icon_rect("res://assets/third_party/lucide/%s.svg" % icon_name, 13)
+	icon.modulate = color
+	title_row.add_child(icon)
 	var name_label := _label(title, 11, color)
 	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	chip.add_child(name_label)
+	title_row.add_child(name_label)
+	chip.add_child(title_row)
 	var badge := PanelContainer.new()
-	var badge_style := _style_box(Color("140f0d").lerp(color, 0.14), color.darkened(0.32), 6, 1)
+	var badge_style := _style_box(Color("0d1118").lerp(color, 0.16), color.darkened(0.26), 6, 1)
 	badge_style.content_margin_left = 4.0
 	badge_style.content_margin_right = 4.0
 	badge_style.content_margin_top = 1.0
 	badge_style.content_margin_bottom = 1.0
-	if title == "生命":
-		badge_style.content_margin_bottom = 4
 	badge.add_theme_stylebox_override("panel", badge_style)
 	chip.add_child(badge)
-	var label := _label(value, 18, COLORS["ink"] as Color)
+	var label := _label(value, 17, COLORS["ink"] as Color)
 	label.add_theme_font_override("font", _hud_heading_font())
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	badge.add_child(label)
 	if title == "生命":
 		_health_line(label, int(value.get_slice("/", 0)), int(value.get_slice("/", 1)))
+	elif value.contains("/"):
+		var parts := value.split("/")
+		var current := int(parts[0])
+		var maximum := maxi(1, int(parts[1]))
+		var track := ColorRect.new()
+		track.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		track.color = Color(color.r, color.g, color.b, 0.16)
+		track.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+		track.offset_left = 5
+		track.offset_right = -5
+		track.offset_top = -4
+		track.offset_bottom = -2
+		badge.add_child(track)
+		var fill := ColorRect.new()
+		fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		fill.color = color
+		fill.anchor_right = clampf(float(current) / float(maximum), 0.0, 1.0)
+		fill.anchor_bottom = 1.0
+		track.add_child(fill)
 	return chip
 
 

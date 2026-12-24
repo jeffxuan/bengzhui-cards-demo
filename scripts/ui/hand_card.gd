@@ -11,8 +11,8 @@ const CATEGORY_COLORS := {
 	"response": Color("8cbbe6"), "equipment": Color("e0bc68")
 }
 const SUIT_COLORS := {"hearts": Color("f48b84"), "diamonds": Color("f0c27b"), "clubs": Color("a9d9a2"), "spades": Color("d5dce8")}
-const CARD_STOCK := Color("231a16")
-const CARD_EDGE := Color("9a7652")
+const CARD_STOCK := Color("171a22")
+const CARD_EDGE := Color("b08a58")
 const CARD_FOCUS := Color("ffe09e")
 const FALLBACK_ICONS := {
 	"impact": "move", "element": "zap", "guard": "shield",
@@ -118,7 +118,7 @@ func configure(definition: Dictionary, identity: String, cost: String, range_tex
 	is_reserved = reserved
 	text_scale = ui_scale
 	detailed = expanded
-	custom_minimum_size = Vector2(320, 430) if detailed else Vector2(148, lerpf(168, 192, clampf((text_scale - 1.0) / 0.35, 0.0, 1.0)))
+	custom_minimum_size = Vector2(320, 430) if detailed else Vector2(154, lerpf(176, 196, clampf((text_scale - 1.0) / 0.35, 0.0, 1.0)))
 	clip_contents = true
 	clip_text = true
 	autowrap_mode = TextServer.AUTOWRAP_OFF
@@ -162,17 +162,17 @@ func configure(definition: Dictionary, identity: String, cost: String, range_tex
 	accent_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	accent_strip.color = accent
 	accent_strip.anchor_right = 1.0
-	accent_strip.offset_bottom = 4.0 if detailed else 3.0
+	accent_strip.offset_bottom = 4.0 if detailed else 4.0
 	add_child(accent_strip)
 	var content := VBoxContainer.new()
 	content.name = "CardContent"
 	content.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	content.offset_left = 8 if detailed else 7
+	content.offset_left = 8 if detailed else 8
 	content.offset_top = 8 if detailed else 6
-	content.offset_right = -8 if detailed else -7
+	content.offset_right = -8 if detailed else -8
 	content.offset_bottom = -8 if detailed else -6
 	content.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	content.add_theme_constant_override("separation", 6 if detailed else 2)
+	content.add_theme_constant_override("separation", 6 if detailed else 3)
 	add_child(content)
 	var header := HBoxContainer.new()
 	header.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -228,7 +228,7 @@ func configure(definition: Dictionary, identity: String, cost: String, range_tex
 	paper.content_margin_bottom = 1
 	title_plate.add_theme_stylebox_override("panel", paper)
 	content.add_child(title_plate)
-	var title := _label(String(definition.get("name", "未知卡牌")), 15 if detailed else 14, Color("241712"))
+	var title := _label(String(definition.get("name", "未知卡牌")), 15 if detailed else 15, Color("241712"))
 	title.name = "CardTitle"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -238,7 +238,7 @@ func configure(definition: Dictionary, identity: String, cost: String, range_tex
 	var illustration := PanelContainer.new()
 	illustration.name = "Illustration"
 	illustration.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	illustration.custom_minimum_size.y = 148 if detailed else 34
+	illustration.custom_minimum_size.y = 148 if detailed else 46
 	illustration.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var field := StyleBoxFlat.new()
 	field.bg_color = Color("161211").lerp(accent, 0.16)

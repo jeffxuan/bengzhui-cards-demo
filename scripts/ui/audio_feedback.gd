@@ -75,6 +75,9 @@ func play_match_event(event: Dictionary) -> void:
 			if payload.get("cause", "") == "collision":
 				return
 			if int(payload.get("amount", 0)) > 0:
+				# A short low thump gives every landed hit a readable contact point.
+				# The event-specific layers below still provide the weapon identity.
+				_play_variant("heavy", HEAVY_SOUNDS, -16.0, 1.08)
 				if payload.get("cause", "") == "poison_burst":
 					_play_variant("heavy", HEAVY_SOUNDS, -8.0, 0.69)
 					_play_variant("soft", SOFT_SOUNDS, -10.0, 1.46)
@@ -112,9 +115,19 @@ func play_confirmation() -> void:
 
 func play_turn_handoff(is_your_turn: bool) -> void:
 	if is_your_turn:
-		_play(METAL_SOUNDS[0], -11.0, 1.45)
+		_play(METAL_SOUNDS[0], -10.0, 1.45)
+		_play_variant("soft", SOFT_SOUNDS, -17.0, 1.72)
+		_play(ACCEPTED_SOUND, -19.0, 1.08)
 	else:
-		_play(SOFT_SOUNDS[0], -9.0, 0.70)
+		_play(SOFT_SOUNDS[0], -11.0, 0.70)
+		_play_variant("metal", METAL_SOUNDS, -19.0, 0.82)
+
+
+func play_response_window() -> void:
+	# Three small layers read as alert, reveal, then a soft settle.
+	_play(ACCEPTED_SOUND, -18.0, 1.18)
+	_play_variant("metal", METAL_SOUNDS, -11.0, 1.32)
+	_play_variant("soft", SOFT_SOUNDS, -17.0, 0.82)
 
 
 func play_draw() -> void:

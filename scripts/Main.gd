@@ -53,7 +53,7 @@ var state: RefCounted
 var rules: Dictionary
 var settings: Dictionary
 var ui_font: Font
-var selected_character_id: String = "q"
+var selected_character_id: String = "ginger"
 var selected_target_commands: Array[Dictionary] = []
 var aimed_cells: Dictionary = {}
 var aimed_card_id: String = ""
@@ -72,7 +72,7 @@ var play_visual_running: bool = false
 
 var screen_root: Control
 var character_detail_label: Label
-var selection_skill_box: VBoxContainer
+var selection_skill_box: BoxContainer
 var selection_art: TextureRect
 var selection_backdrop: TextureRect
 var start_button: Button
@@ -194,36 +194,32 @@ func _show_character_select(message: String = "") -> void:
 	selection_backdrop = TextureRect.new()
 	selection_backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	selection_backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	# Let the selected hero carry the screen. The warm value shift keeps the
-	# artwork readable while preserving the dark-fantasy atmosphere.
-	selection_backdrop.modulate = Color(1.0, 0.94, 0.84)
+	selection_backdrop.texture = load("res://assets/selection/heroes/%s.png" % selected_character_id) as Texture2D
+	selection_backdrop.modulate = Color(1.08, 1.02, 0.92)
 	selection_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	selection_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	background.add_child(selection_backdrop)
-	var shade := ColorRect.new(); shade.color = Color(0.015, 0.008, 0.004, 0.24); shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); shade.mouse_filter = Control.MOUSE_FILTER_IGNORE; background.add_child(shade)
-	# Everything below is anchored to the viewport, so 720p cannot push the
-	# portrait strip or the confirmation controls below the visible frame.
-	var title := _label(tr("崩坠牌局"), 42, Color("ffe7b0")); title.position = Vector2(38, 24); title.size = Vector2(440, 60); title.add_theme_color_override("font_shadow_color", Color(0.08, 0.02, 0.01, 0.9)); title.add_theme_constant_override("shadow_offset_x", 3); title.add_theme_constant_override("shadow_offset_y", 3); screen_root.add_child(title)
-	var subtitle := _label(tr("选择你的角色"), 18, Color("fff0d2")); subtitle.position = Vector2(42, 82); subtitle.size = Vector2(300, 32); screen_root.add_child(subtitle)
-	if not message.is_empty():
-		var notice := _label(message, 13, Color("ffd08a")); notice.position = Vector2(42, 104); notice.size = Vector2(420, 34); notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; screen_root.add_child(notice)
-	var entry_button := Button.new(); entry_button.text = tr("进入崩坠"); entry_button.tooltip_text = tr("进入崩坠"); entry_button.position = Vector2(40, 122); entry_button.size = Vector2(170, 44); entry_button.add_theme_font_size_override("font_size", 18); entry_button.pressed.connect(_start_new_match); _style_selection_button(entry_button); screen_root.add_child(entry_button)
-	var detail_panel := _panel(Color(0.055, 0.025, 0.012, 0.90), Color("d6a85a")); detail_panel.anchor_left = 0.60; detail_panel.anchor_right = 0.975; detail_panel.anchor_top = 0.10; detail_panel.anchor_bottom = 0.79; detail_panel.offset_left = 0; detail_panel.offset_right = 0; detail_panel.offset_top = 0; detail_panel.offset_bottom = 0; screen_root.add_child(detail_panel)
-	var detail_box := VBoxContainer.new(); detail_box.add_theme_constant_override("separation", 8); detail_box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); detail_box.add_theme_constant_override("margin_left", 20); detail_panel.add_child(detail_box)
-	character_detail_label = _label("", 24, HUD_PAPER); character_detail_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; character_detail_label.custom_minimum_size.y = 82; detail_box.add_child(character_detail_label)
-	var line := ColorRect.new(); line.color = Color("c39a59"); line.custom_minimum_size.y = 2; detail_box.add_child(line)
+	var shade := ColorRect.new(); shade.color = Color(0.008, 0.004, 0.002, 0.17); shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); shade.mouse_filter = Control.MOUSE_FILTER_IGNORE; background.add_child(shade)
+	var top_left_fade := ColorRect.new(); top_left_fade.color = Color(0.015, 0.005, 0.002, 0.42); top_left_fade.position = Vector2(0, 0); top_left_fade.size = Vector2(490, 150); top_left_fade.mouse_filter = Control.MOUSE_FILTER_IGNORE; screen_root.add_child(top_left_fade)
+	var logo := _label(tr("崩坠牌局"), 44, Color("ffe4a4")); logo.position = Vector2(34, 20); logo.size = Vector2(390, 62); logo.add_theme_color_override("font_shadow_color", Color(0.10, 0.015, 0.0, 0.95)); logo.add_theme_constant_override("shadow_offset_x", 4); logo.add_theme_constant_override("shadow_offset_y", 4); screen_root.add_child(logo)
+	var logo_mark := _label("◆", 16, Color("e6b34e")); logo_mark.position = Vector2(186, 76); logo_mark.size = Vector2(32, 24); screen_root.add_child(logo_mark)
+	var detail_panel := _panel(Color(0.025, 0.012, 0.008, 0.78), Color("b9833d")); detail_panel.position = Vector2(782, 42); detail_panel.size = Vector2(458, 445); screen_root.add_child(detail_panel)
+	var detail_box := VBoxContainer.new(); detail_box.add_theme_constant_override("separation", 12); detail_panel.add_child(detail_box)
+	character_detail_label = _label("", 24, Color("fff0d0")); character_detail_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; character_detail_label.custom_minimum_size.y = 96; detail_box.add_child(character_detail_label)
+	var line := ColorRect.new(); line.color = Color("d0a05a"); line.custom_minimum_size.y = 2; detail_box.add_child(line)
 	var skill_scroll := ScrollContainer.new(); skill_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL; skill_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED; detail_box.add_child(skill_scroll)
-	selection_skill_box = VBoxContainer.new(); selection_skill_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL; selection_skill_box.add_theme_constant_override("separation", 7); skill_scroll.add_child(selection_skill_box)
-	start_button = Button.new(); start_button.text = tr("确认出战"); start_button.custom_minimum_size.y = 58; start_button.add_theme_font_size_override("font_size", 22); start_button.pressed.connect(_start_new_match); detail_box.add_child(start_button); _style_selection_button(start_button)
-	var roster_panel := _panel(Color(0.035, 0.018, 0.010, 0.88), Color("b98a48")); roster_panel.anchor_left = 0.025; roster_panel.anchor_right = 0.975; roster_panel.anchor_top = 0.805; roster_panel.anchor_bottom = 0.975; roster_panel.offset_left = 0; roster_panel.offset_right = 0; roster_panel.offset_top = 0; roster_panel.offset_bottom = 0; screen_root.add_child(roster_panel)
-	var roster := HBoxContainer.new(); roster.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); roster.add_theme_constant_override("separation", 8); roster_panel.add_child(roster)
+	selection_skill_box = HBoxContainer.new(); selection_skill_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL; selection_skill_box.add_theme_constant_override("separation", 10); skill_scroll.add_child(selection_skill_box)
+	start_button = Button.new(); start_button.text = tr("确认出战"); start_button.custom_minimum_size.y = 64; start_button.add_theme_font_size_override("font_size", 24); start_button.pressed.connect(_start_new_match); detail_box.add_child(start_button); _style_selection_button(start_button)
+	var roster := HBoxContainer.new(); roster.position = Vector2(24, 548); roster.size = Vector2(1232, 154); roster.add_theme_constant_override("separation", 7); screen_root.add_child(roster)
 	var group := ButtonGroup.new(); character_buttons.clear()
 	for character_id: String in CHARACTER_ORDER:
 		var definition: Dictionary = catalog.call("staged_character", character_id) as Dictionary
-		var button := Button.new(); button.size_flags_horizontal = Control.SIZE_EXPAND_FILL; button.size_flags_vertical = Control.SIZE_EXPAND_FILL; button.toggle_mode = true; button.button_group = group; button.text = String(definition.get("name", character_id)); button.clip_text = true
-		var portrait := TextureRect.new(); portrait.name = "Portrait"; portrait.texture = load("res://assets/selection/%s.png" % character_id) as Texture2D; portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED; portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE; button.add_child(portrait); portrait.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); portrait.offset_left = 4; portrait.offset_right = -4; portrait.offset_top = 4; portrait.offset_bottom = -28
-		button.add_theme_font_size_override("font_size", 14); roster.add_child(button); button.pressed.connect(_select_character.bind(character_id)); character_buttons[character_id] = button
-	var footer := HBoxContainer.new(); footer.position = Vector2(230, 122); footer.size = Vector2(370, 44); footer.add_theme_constant_override("separation", 10); screen_root.add_child(footer)
+		var button := Button.new(); button.custom_minimum_size = Vector2(0, 148); button.size_flags_horizontal = Control.SIZE_EXPAND_FILL; button.toggle_mode = true; button.button_group = group; button.text = String(definition.get("name", character_id)); button.clip_text = true; button.add_theme_font_size_override("font_size", 13); button.add_theme_stylebox_override("normal", _style_box(Color(0.035, 0.022, 0.015, 0.82), Color("8c6a3d"), 7, 2)); button.add_theme_stylebox_override("hover", _style_box(Color(0.16, 0.08, 0.03, 0.9), Color("e3b768"), 7, 2)); button.add_theme_stylebox_override("pressed", _style_box(Color(0.28, 0.12, 0.035, 0.95), Color("ffd36d"), 7, 3))
+		var portrait := TextureRect.new(); portrait.name = "Portrait"; portrait.texture = load("res://assets/selection/%s.png" % character_id) as Texture2D; portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED; portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE; button.add_child(portrait); portrait.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); portrait.offset_left = 5; portrait.offset_right = -5; portrait.offset_top = 5; portrait.offset_bottom = -31
+		roster.add_child(button); button.pressed.connect(_select_character.bind(character_id)); character_buttons[character_id] = button
+	var footer := HBoxContainer.new(); footer.position = Vector2(34, 108); footer.size = Vector2(320, 42); footer.add_theme_constant_override("separation", 8); screen_root.add_child(footer)
+	if not message.is_empty():
+		var notice := _label(message, 13, Color("ffd08a")); notice.position = Vector2(36, 154); notice.size = Vector2(510, 42); notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; notice.z_index = 20; screen_root.add_child(notice)
 	if bool(replay_result.get("ok", false)) and bool(replay_result.get("exists", false)):
 		var continue_button := Button.new(); continue_button.text = tr("继续上局"); continue_button.pressed.connect(_continue_match); footer.add_child(continue_button)
 	var settings_button := Button.new(); settings_button.text = tr("设置"); settings_button.pressed.connect(_open_settings); footer.add_child(settings_button)
@@ -404,11 +400,18 @@ func _select_character(character_id: String) -> void:
 		for skill_entry: Dictionary in skill_entries:
 			var skill_line := String(skill_entry.get("line", ""))
 			var skill_id := String(skill_entry.get("id", ""))
-			var skill_panel := _panel(Color(0.13, 0.075, 0.045, 0.95), Color("b18a50")); skill_panel.custom_minimum_size.y = 72
-			var skill_row := HBoxContainer.new(); skill_row.add_theme_constant_override("separation", 12); skill_row.size_flags_vertical = Control.SIZE_EXPAND_FILL; skill_panel.add_child(skill_row)
-			var icon_frame := PanelContainer.new(); icon_frame.custom_minimum_size = Vector2(58, 58); icon_frame.size_flags_vertical = Control.SIZE_SHRINK_CENTER; icon_frame.add_theme_stylebox_override("panel", _style_box(Color("1a1512"), Color("d9a84e"), 6, 1)); skill_row.add_child(icon_frame)
-			var icon := TextureRect.new(); icon.texture = load(_skill_icon_path(skill_id)) as Texture2D; icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED; icon.custom_minimum_size = Vector2(52, 52); icon.mouse_filter = Control.MOUSE_FILTER_IGNORE; icon_frame.add_child(icon)
-			var skill_label := _label(skill_line, 15, Color("f0dfc2")); skill_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; skill_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL; skill_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER; skill_row.add_child(skill_label); selection_skill_box.add_child(skill_panel)
+			if selection_skill_box is HBoxContainer:
+				var skill_panel := _panel(Color(0.10, 0.035, 0.018, 0.95), Color("d6a85a")); skill_panel.custom_minimum_size = Vector2(132, 132); skill_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				var skill_column := VBoxContainer.new(); skill_column.alignment = BoxContainer.ALIGNMENT_CENTER; skill_column.add_theme_constant_override("separation", 6); skill_panel.add_child(skill_column)
+				var icon_frame := PanelContainer.new(); icon_frame.custom_minimum_size = Vector2(70, 70); icon_frame.size_flags_horizontal = Control.SIZE_SHRINK_CENTER; icon_frame.add_theme_stylebox_override("panel", _style_box(Color("1a1512"), Color("e2b55b"), 6, 1)); skill_column.add_child(icon_frame)
+				var icon := TextureRect.new(); icon.texture = load(_skill_icon_path(skill_id)) as Texture2D; icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED; icon.custom_minimum_size = Vector2(66, 66); icon.mouse_filter = Control.MOUSE_FILTER_IGNORE; icon_frame.add_child(icon)
+				var skill_label := _label(skill_line.split("\n", false, 1)[0], 16, Color("f5dfba")); skill_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; skill_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; skill_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL; skill_column.add_child(skill_label); selection_skill_box.add_child(skill_panel)
+			else:
+				var skill_panel_legacy := _panel(Color(0.13, 0.075, 0.045, 0.95), Color("b18a50")); skill_panel_legacy.custom_minimum_size.y = 72
+				var skill_row := HBoxContainer.new(); skill_row.add_theme_constant_override("separation", 12); skill_row.size_flags_vertical = Control.SIZE_EXPAND_FILL; skill_panel_legacy.add_child(skill_row)
+				var icon_frame_legacy := PanelContainer.new(); icon_frame_legacy.custom_minimum_size = Vector2(58, 58); icon_frame_legacy.size_flags_vertical = Control.SIZE_SHRINK_CENTER; icon_frame_legacy.add_theme_stylebox_override("panel", _style_box(Color("1a1512"), Color("d9a84e"), 6, 1)); skill_row.add_child(icon_frame_legacy)
+				var icon_legacy := TextureRect.new(); icon_legacy.texture = load(_skill_icon_path(skill_id)) as Texture2D; icon_legacy.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; icon_legacy.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED; icon_legacy.custom_minimum_size = Vector2(52, 52); icon_legacy.mouse_filter = Control.MOUSE_FILTER_IGNORE; icon_frame_legacy.add_child(icon_legacy)
+				var skill_label_legacy := _label(skill_line, 15, Color("f0dfc2")); skill_label_legacy.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; skill_label_legacy.size_flags_horizontal = Control.SIZE_EXPAND_FILL; skill_label_legacy.size_flags_vertical = Control.SIZE_SHRINK_CENTER; skill_row.add_child(skill_label_legacy); selection_skill_box.add_child(skill_panel_legacy)
 
 
 func _character_professions(definition: Dictionary) -> String:

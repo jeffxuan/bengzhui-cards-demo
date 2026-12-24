@@ -1,7 +1,10 @@
 .DS_Store
 .godot/
 .import/
-export/
+export/*
+!export/.gdignore
 qa/screenshots/
 docs/source/
+experiments/*
+!experiments/.gdignore
 *.tmp

@@ -188,33 +188,34 @@ func _run_export_smoke() -> void:
 
 
 func _show_character_select(message: String = "") -> void:
-	if not message.is_empty():
-		_show_character_select_legacy(message)
-		return
 	_clear_screen(); state = null
 	var replay_result: Dictionary = SaveServiceScript.load_replay_result()
 	var background := _background(); screen_root.add_child(background)
 	selection_backdrop = TextureRect.new()
 	selection_backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	selection_backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	selection_backdrop.modulate = Color(0.78, 0.78, 0.78)
+	# Let the selected hero carry the screen. The warm value shift keeps the
+	# artwork readable while preserving the dark-fantasy atmosphere.
+	selection_backdrop.modulate = Color(1.0, 0.94, 0.84)
 	selection_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	selection_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	background.add_child(selection_backdrop)
-	var shade := ColorRect.new(); shade.color = Color(0.015, 0.01, 0.008, 0.46); shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); shade.mouse_filter = Control.MOUSE_FILTER_IGNORE; background.add_child(shade)
+	var shade := ColorRect.new(); shade.color = Color(0.015, 0.008, 0.004, 0.24); shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); shade.mouse_filter = Control.MOUSE_FILTER_IGNORE; background.add_child(shade)
 	# Everything below is anchored to the viewport, so 720p cannot push the
 	# portrait strip or the confirmation controls below the visible frame.
-	var title := _label(tr("崩坠牌局"), 38, HUD_PAPER); title.position = Vector2(38, 28); title.size = Vector2(440, 54); screen_root.add_child(title)
-	var subtitle := _label(tr("选择你的角色"), 18, Color("ead7b5")); subtitle.position = Vector2(42, 82); subtitle.size = Vector2(300, 32); screen_root.add_child(subtitle)
+	var title := _label(tr("崩坠牌局"), 42, Color("ffe7b0")); title.position = Vector2(38, 24); title.size = Vector2(440, 60); title.add_theme_color_override("font_shadow_color", Color(0.08, 0.02, 0.01, 0.9)); title.add_theme_constant_override("shadow_offset_x", 3); title.add_theme_constant_override("shadow_offset_y", 3); screen_root.add_child(title)
+	var subtitle := _label(tr("选择你的角色"), 18, Color("fff0d2")); subtitle.position = Vector2(42, 82); subtitle.size = Vector2(300, 32); screen_root.add_child(subtitle)
+	if not message.is_empty():
+		var notice := _label(message, 13, Color("ffd08a")); notice.position = Vector2(42, 104); notice.size = Vector2(420, 34); notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; screen_root.add_child(notice)
 	var entry_button := Button.new(); entry_button.text = tr("进入崩坠"); entry_button.tooltip_text = tr("进入崩坠"); entry_button.position = Vector2(40, 122); entry_button.size = Vector2(170, 44); entry_button.add_theme_font_size_override("font_size", 18); entry_button.pressed.connect(_start_new_match); _style_selection_button(entry_button); screen_root.add_child(entry_button)
-	var detail_panel := _panel(Color(0.045, 0.028, 0.02, 0.94), Color("b18a50")); detail_panel.anchor_left = 0.60; detail_panel.anchor_right = 0.975; detail_panel.anchor_top = 0.08; detail_panel.anchor_bottom = 0.79; detail_panel.offset_left = 0; detail_panel.offset_right = 0; detail_panel.offset_top = 0; detail_panel.offset_bottom = 0; screen_root.add_child(detail_panel)
+	var detail_panel := _panel(Color(0.055, 0.025, 0.012, 0.90), Color("d6a85a")); detail_panel.anchor_left = 0.60; detail_panel.anchor_right = 0.975; detail_panel.anchor_top = 0.10; detail_panel.anchor_bottom = 0.79; detail_panel.offset_left = 0; detail_panel.offset_right = 0; detail_panel.offset_top = 0; detail_panel.offset_bottom = 0; screen_root.add_child(detail_panel)
 	var detail_box := VBoxContainer.new(); detail_box.add_theme_constant_override("separation", 8); detail_box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); detail_box.add_theme_constant_override("margin_left", 20); detail_panel.add_child(detail_box)
 	character_detail_label = _label("", 24, HUD_PAPER); character_detail_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; character_detail_label.custom_minimum_size.y = 82; detail_box.add_child(character_detail_label)
 	var line := ColorRect.new(); line.color = Color("c39a59"); line.custom_minimum_size.y = 2; detail_box.add_child(line)
 	var skill_scroll := ScrollContainer.new(); skill_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL; skill_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED; detail_box.add_child(skill_scroll)
 	selection_skill_box = VBoxContainer.new(); selection_skill_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL; selection_skill_box.add_theme_constant_override("separation", 7); skill_scroll.add_child(selection_skill_box)
 	start_button = Button.new(); start_button.text = tr("确认出战"); start_button.custom_minimum_size.y = 58; start_button.add_theme_font_size_override("font_size", 22); start_button.pressed.connect(_start_new_match); detail_box.add_child(start_button); _style_selection_button(start_button)
-	var roster_panel := _panel(Color(0.025, 0.018, 0.014, 0.92), Color("8d683e")); roster_panel.anchor_left = 0.025; roster_panel.anchor_right = 0.975; roster_panel.anchor_top = 0.805; roster_panel.anchor_bottom = 0.975; roster_panel.offset_left = 0; roster_panel.offset_right = 0; roster_panel.offset_top = 0; roster_panel.offset_bottom = 0; screen_root.add_child(roster_panel)
+	var roster_panel := _panel(Color(0.035, 0.018, 0.010, 0.88), Color("b98a48")); roster_panel.anchor_left = 0.025; roster_panel.anchor_right = 0.975; roster_panel.anchor_top = 0.805; roster_panel.anchor_bottom = 0.975; roster_panel.offset_left = 0; roster_panel.offset_right = 0; roster_panel.offset_top = 0; roster_panel.offset_bottom = 0; screen_root.add_child(roster_panel)
 	var roster := HBoxContainer.new(); roster.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); roster.add_theme_constant_override("separation", 8); roster_panel.add_child(roster)
 	var group := ButtonGroup.new(); character_buttons.clear()
 	for character_id: String in CHARACTER_ORDER:
